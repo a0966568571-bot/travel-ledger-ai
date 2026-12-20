@@ -1,0 +1,18 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "travel-ledger",
+  "main": "worker/index.js",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "build": { "command": "node tools/build.mjs" },
+  "assets": {
+    "directory": "public",
+    "binding": "ASSETS",
+    "run_worker_first": ["/api/*", "/receipt/*"]
+  },
+  "d1_databases": [
+    { "binding": "DB", "database_name": "travel-ledger-db", "database_id": "35380d2f-2212-4768-9f78-3d24110f368f", "migrations_dir": "migrations" }
+  ],
+  "ai": { "binding": "AI" },
+  "observability": { "enabled": true }
+}
