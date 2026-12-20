@@ -1,65 +1,99 @@
 <style>
-/* ===== 色系 =====
-   固定為「櫻花粉 + 白底」，不提供切換。
-   要調整整體色調時只改下面這一組變數即可，全站會一起變。 */
+/* ===== 旅帳本：旅行手帳 × 登機證 =====
+   紙張底＋方格線、紙膠帶貼住的卡片、旅程卡做成登機證、已記帳蓋章。
+   要換整體色調只改下面這組變數。 */
+@import url('https://fonts.googleapis.com/css2?family=Klee+One:wght@600&family=Zen+Maru+Gothic:wght@500;700&display=swap');
 
 :root{
-  --bg:#ffffff;          /* 頁面底色：純白 */
-  --card:#ffffff;        /* 卡片底色 */
-  --ink:#2a1f25;         /* 主要文字 */
-  --muted:#8b7b83;       /* 次要文字 */
-  --line:#f0dfe5;        /* 分隔線、邊框 */
-  --accent:#f9b6c6;      /* 主色（按鈕、選取狀態、圖表主色） */
-  --accent-soft:#fce7ee; /* 主色的極淡版（選取底色） */
-  --chip:#f8eef1;        /* 標籤底色 */
-  --accent-block:#f9b6c6;/* 重點區塊的實心粉（首頁「建立新旅程」） */
-  --block-line:#f9b6c6;  /* 重點區塊的邊框 */
-  --good:#2f8f6a;        /* 正數 */
-  --bad:#c9455c;         /* 負數 */
+  --bg:#f7f1e3;          /* 手帳紙 */
+  --grid:rgba(120,150,170,.13); /* 方格線 */
+  --card:#fffdf7;        /* 卡片：白一點的紙 */
+  --ink:#2d3a4a;         /* 鋼筆藍黑墨水 */
+  --muted:#7d7566;
+  --line:#e6dcc6;
+  --accent:#e8735a;      /* 印章橘紅 */
+  --accent-soft:#fbe3d6;
+  --chip:#f1e8d4;
+  --accent-block:#cfe8dc;/* 薄荷紙膠帶色（建立新旅程） */
+  --block-line:#a8d5c2;
+  --tape1:rgba(168,213,194,.75); --tape2:rgba(245,215,110,.75); --tape3:rgba(232,115,90,.55);
+  --good:#2f7d5b;
+  --bad:#c0442f;
+  --hand:'Klee One','Zen Maru Gothic',cursive;
 
-  --shadow:0 1px 2px rgba(80,40,60,.06),0 1px 3px rgba(80,40,60,.05);
+  --shadow:0 1px 0 rgba(90,70,30,.06),0 3px 8px rgba(90,70,30,.07);
   --safe: env(safe-area-inset-bottom, 0px);
-  --cat1:#f9b6c6; --cat2:#f0a05a; --cat3:#6fb3cf; --cat4:#7ec59f;
-  --cat5:#b98ad4; --cat6:#eec257; --cat7:#7f9ec9; --cat8:#e0836f;
-  color-scheme: light;   /* 固定淺色，不跟隨系統深色模式 */
+  --cat1:#e8735a; --cat2:#6fa8c7; --cat3:#f0b84f; --cat4:#7fbf9b;
+  --cat5:#b48ac9; --cat6:#e39ab0; --cat7:#8d9db5; --cat8:#c9a27e;
+  color-scheme: light;
 }
 
 *{box-sizing:border-box}
 html,body{margin:0;padding:0}
 body{
-  background:var(--bg); color:var(--ink);
-  font:15px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans TC","PingFang TC",sans-serif;
+  background-color:var(--bg);
+  background-image:linear-gradient(var(--grid) 1px,transparent 1px),linear-gradient(90deg,var(--grid) 1px,transparent 1px);
+  background-size:22px 22px;
+  color:var(--ink);
+  font:15px/1.6 'Zen Maru Gothic',-apple-system,BlinkMacSystemFont,"PingFang TC","Noto Sans TC",sans-serif;
   padding-bottom:calc(78px + var(--safe));
   -webkit-text-size-adjust:100%;
 }
-.wrap{max-width:720px;margin:0 auto;padding:12px}
+.wrap{max-width:720px;margin:0 auto;padding:14px 12px}
 
-header{position:sticky;top:0;z-index:20;background:var(--bg);
-  padding:10px 12px 8px;border-bottom:1px solid var(--line)}
+/* 頁首：登機證票頭 */
+header{position:sticky;top:0;z-index:20;background:var(--ink);color:#fdf8ec;
+  padding:10px 12px 9px;border-bottom:3px dashed var(--bg)}
 header .row{max-width:720px;margin:0 auto;display:flex;align-items:center;gap:8px}
-header h1{font-size:17px;margin:0;flex:1;font-weight:650;
+header h1{font:600 19px/1.3 var(--hand);margin:0;flex:1;letter-spacing:.04em;
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+header h1::before{content:'✈ ';opacity:.8}
 header button.icon{border:0;background:transparent;font-size:19px;padding:6px 8px;line-height:1;
-  color:var(--ink);min-width:38px}
-header button.icon:active{background:var(--accent-soft);border-radius:8px}
+  color:#fdf8ec;min-width:38px}
+header button.icon:active{background:rgba(255,255,255,.12);border-radius:8px}
 
-.card{background:var(--card);border:1px solid var(--line);border-radius:14px;
-  padding:14px;margin-bottom:12px;box-shadow:var(--shadow)}
-.card h2{font-size:14px;margin:0 0 10px;color:var(--muted);font-weight:650;letter-spacing:.02em}
+/* 卡片：紙膠帶貼在手帳上 */
+.card{position:relative;background:var(--card);border:1px solid var(--line);border-radius:6px;
+  padding:16px 14px 14px;margin:6px 0 16px;box-shadow:var(--shadow)}
+.card::before{content:'';position:absolute;top:-9px;left:50%;width:84px;height:20px;
+  transform:translateX(-50%) rotate(-2deg);background:var(--tape1);
+  background-image:repeating-linear-gradient(90deg,rgba(255,255,255,.25) 0 4px,transparent 4px 8px);
+  box-shadow:0 1px 2px rgba(0,0,0,.06)}
+.card:nth-of-type(3n+2)::before{background-color:var(--tape2);transform:translateX(-30%) rotate(2deg)}
+.card:nth-of-type(3n)::before{background-color:var(--tape3);transform:translateX(-70%) rotate(-3deg)}
+.card h2{font:600 16px/1.4 var(--hand);margin:0 0 10px;color:var(--ink);letter-spacing:.03em}
 .card.tappable{cursor:pointer}
 .card.tappable:active{background:var(--accent-soft)}
 
-/* 重點區塊：實心粉底。內部把次要色改深，維持在粉底上的可讀性 */
+/* 旅程卡＝登機證：左右打孔＋虛線撕線 */
+.card.tappable:not(.accent){border-radius:12px;border-left:6px solid var(--accent);
+  background:
+    radial-gradient(circle at 0 62%,var(--bg) 9px,transparent 10px),
+    radial-gradient(circle at 100% 62%,var(--bg) 9px,transparent 10px),
+    linear-gradient(var(--card),var(--card));}
+.card.tappable:not(.accent)::after{content:'BOARDING PASS';position:absolute;right:12px;top:8px;
+  font:700 9px/1 'Zen Maru Gothic',sans-serif;letter-spacing:.18em;color:var(--accent);opacity:.75}
+.card.tappable:not(.accent)::before{display:none}
+
+/* 重點區塊（建立新旅程）：薄荷色紙 */
 .card.accent{
   background:var(--accent-block); border-color:var(--block-line);
-  --muted:#5b4450; --line:#ef9cb2; --chip:#fbd0da;
-  --good:#14624a; --bad:#8f1f31; --card:var(--accent-block);
+  --muted:#4d6558; --line:#9cc9b4; --chip:#e4f2eb;
+  --good:#1d5e43; --bad:#8f2a1a; --card:var(--accent-block);
 }
-.card.accent.tappable:active{background:var(--accent-block);filter:brightness(.95)}
+.card.accent.tappable:active{background:var(--accent-block);filter:brightness(.96)}
+
+/* AI 頁：橫線筆記紙 */
+.note-paper{background:
+  repeating-linear-gradient(var(--card) 0 27px,#e9e2cf 27px 28px);background-position:0 8px}
+.ticket{position:relative}
+.stamp{display:inline-block;font:600 13px/1 var(--hand);color:var(--accent);border:2px solid var(--accent);
+  border-radius:6px;padding:5px 9px;transform:rotate(-8deg);letter-spacing:.1em;opacity:.85}
+.stamp.done{position:absolute;right:12px;bottom:10px}
 
 label{display:block;font-size:12px;color:var(--muted);margin:10px 0 4px;font-weight:650}
 input,select,textarea{width:100%;padding:11px 12px;border:1px solid var(--line);
-  border-radius:10px;background:var(--card);color:var(--ink);font-size:16px;font-family:inherit}
+  border-radius:8px;background:var(--card);color:var(--ink);font-size:16px;font-family:inherit}
 input:focus,select:focus,textarea:focus{outline:2px solid var(--accent-soft);border-color:var(--accent)}
 textarea{min-height:60px;resize:vertical}
 input[type=file]{padding:8px;font-size:13px}
@@ -67,8 +101,13 @@ input[type=file]{padding:8px;font-size:13px}
 
 button{font:inherit;cursor:pointer;border-radius:10px;border:1px solid var(--line);
   background:var(--card);color:var(--ink);padding:10px 14px;white-space:nowrap}
-button.primary{background:var(--accent);border-color:var(--accent);color:var(--ink);
-  font-weight:650;width:100%;padding:13px}
+button.primary{background:var(--accent);border-color:var(--accent);color:#fff;
+  font-weight:700;width:100%;padding:13px;letter-spacing:.05em;box-shadow:0 2px 0 #b9533d}
+button.primary:active{box-shadow:none;transform:translateY(2px)}
+button.small{padding:7px 12px;font-size:13px}
+button.primary.small{width:auto;padding:8px 14px}
+.btn{display:inline-flex;align-items:center;justify-content:center;border:1px solid var(--line);
+  border-radius:10px;padding:10px 14px;cursor:pointer;background:var(--card);font-size:15px}
 button.ghost{background:transparent}
 button.danger{color:var(--bad);border-color:var(--line)}
 button:active{transform:translateY(1px)}
@@ -77,7 +116,7 @@ button[disabled]{opacity:.5;pointer-events:none}
 .chips{display:flex;flex-wrap:wrap;gap:6px}
 .chip{padding:7px 12px;border-radius:999px;background:var(--chip);border:1px solid transparent;
   font-size:13px;cursor:pointer;user-select:none}
-.chip.on{background:var(--accent);border-color:var(--accent);color:var(--ink);font-weight:650}
+.chip.on{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:700}
 .chip.sm{padding:5px 10px;font-size:12px}
 .chip.add{border:1px dashed var(--line);background:transparent;color:var(--muted)}
 
@@ -87,13 +126,13 @@ button[disabled]{opacity:.5;pointer-events:none}
 .num{font-variant-numeric:tabular-nums}
 .pos{color:var(--good)} .neg{color:var(--bad)}
 .sep{height:1px;background:var(--line);margin:12px 0}
-.big{font-size:30px;font-weight:700;letter-spacing:-.01em}
+.big{font:600 32px/1.2 var(--hand);letter-spacing:0}
 
 .item{padding:11px 0;border-bottom:1px solid var(--line);cursor:pointer}
 .item:last-child{border-bottom:0}
 .item .t{font-weight:650}
 .daygroup{margin-top:14px}
-.daygroup > .d{font-size:12px;color:var(--muted);font-weight:700;padding:6px 0}
+.daygroup > .d{font:600 14px/1.4 var(--hand);color:var(--ink);padding:6px 0;border-bottom:2px dotted var(--line)}
 
 .bar{height:8px;background:var(--chip);border-radius:99px;overflow:hidden}
 .bar > i{display:block;height:100%;background:var(--accent)}
@@ -109,19 +148,22 @@ button[disabled]{opacity:.5;pointer-events:none}
 .thumb.sm{width:44px;height:44px;object-fit:cover;border-radius:8px}
 
 nav{position:fixed;left:0;right:0;bottom:0;z-index:30;background:var(--card);
-  border-top:1px solid var(--line);display:flex;padding-bottom:var(--safe)}
+  border-top:2px dashed var(--line);display:flex;padding-bottom:var(--safe);box-shadow:0 -4px 14px rgba(90,70,30,.06)}
 nav button{flex:1;border:0;background:transparent;border-radius:0;padding:9px 2px 7px;
   font-size:11px;color:var(--muted);display:flex;flex-direction:column;align-items:center;gap:3px}
 nav button .i{font-size:19px;line-height:1}
-nav button.on{color:var(--ink);font-weight:700}
+nav button.on{color:var(--accent);font-weight:700}
+nav button.aiTab .i{display:inline-flex;width:34px;height:34px;margin-top:-16px;border-radius:50%;
+  align-items:center;justify-content:center;background:var(--accent);box-shadow:0 3px 8px rgba(232,115,90,.4);font-size:17px}
+nav button.aiTab{color:var(--accent);font-weight:700}
 
 .toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(86px + var(--safe));
-  background:#2a1f25;color:#fff;padding:11px 18px;border-radius:10px;font-size:14px;z-index:60;
+  background:var(--ink);color:#fff;padding:11px 18px;border-radius:10px;font-size:14px;z-index:60;
   max-width:88vw;text-align:center;box-shadow:0 8px 24px rgba(0,0,0,.22)}
 .toast.err{background:var(--bad)}
 .overlay{position:fixed;inset:0;background:rgba(40,20,30,.45);z-index:50;
   display:flex;align-items:flex-end;justify-content:center}
-.sheet{background:var(--card);width:100%;max-width:720px;border-radius:18px 18px 0 0;
+.sheet{background:var(--card);width:100%;max-width:720px;border-radius:16px 16px 0 0;
   padding:18px 16px calc(18px + var(--safe));max-height:88vh;overflow:auto}
 .sheet h3{margin:0 0 12px;font-size:16px}
 .loading{padding:40px 0;text-align:center;color:var(--muted)}
@@ -147,4 +189,31 @@ nav button.on{color:var(--ink);font-weight:700}
 .currow{margin:6px 0;gap:6px}
 .curtag{min-width:84px;flex:0 0 auto;font-weight:650}
 .nrm{flex:0 0 auto;padding:6px 9px;border:0}
+
+/* ===== AI 助理 ===== */
+.aiTurn{padding-top:18px}
+.bubble{padding:9px 12px;border-radius:12px;margin:4px 0;max-width:92%;white-space:pre-wrap;word-break:break-word}
+.bubble.me{background:var(--ink);color:#fdf8ec;margin-left:auto;border-bottom-right-radius:3px;width:fit-content}
+.bubble.ai{background:var(--chip);border-bottom-left-radius:3px;width:fit-content}
+.bubble.err{background:#fbe0da;color:var(--bad)}
+.draft{border:1.5px dashed var(--accent);border-radius:10px;padding:11px 12px;margin:8px 0;background:var(--card)}
+.draft.saved{border-style:solid;border-color:var(--good);opacity:.92}
+.draft .amt{font:600 22px/1.3 var(--hand);margin:2px 0}
+.pay{font-size:12px;padding:2px 8px;border-radius:99px;background:var(--chip)}
+.pay.card{background:#dfe9f5}.pay.cash{background:#e4f2eb}
+.warn{background:#fff4d6;border-radius:6px;padding:4px 8px;margin-top:5px;color:#7a5a00}
+.tiny{font-size:11px;margin-top:6px}
+.aiImg{display:flex;align-items:center;gap:10px;margin-top:8px}
+.aiImg img{width:72px;height:72px;object-fit:cover;border-radius:6px;border:1px solid var(--line);transform:rotate(-2deg)}
+.aiThinking{text-align:center;color:var(--muted)}
+.aiThinking .plane{display:inline-block;animation:fly 1.4s ease-in-out infinite}
+@keyframes fly{0%,100%{transform:translateX(-6px) rotate(-6deg)}50%{transform:translateX(6px) rotate(6deg)}}
+.chips .aiEx{font-size:12px}
+
+/* 通行碼登入：登機證 */
+.overlay.login{align-items:center;background:rgba(45,58,74,.55)}
+.overlay.login .sheet{max-width:340px;border-radius:14px;margin:16px;text-align:center;
+  border-top:8px solid var(--accent);position:relative}
+.overlay.login .stamp{position:absolute;right:14px;top:14px}
+.overlay.login h2{font:600 24px/1.3 var(--hand);margin:6px 0}
 </style>

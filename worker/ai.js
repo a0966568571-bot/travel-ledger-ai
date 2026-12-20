@@ -83,7 +83,8 @@ export function systemPrompt(ctx) {
     '記帳規則（使用者自己定的，不要改）：',
     `- 刷卡：照刷卡通知的台幣金額記（已含海外手續費），currency 用 ${ctx.base}，payment=card。`,
     '- 現金：用外幣原幣記，payment=cash，App 會用旅程固定匯率換算。',
-    '- 沒提到分帳就是 split=me（只算我的）。說「平分」「一起」就是 equal，participants 要列出所有人，包含「我」。',
+    '- 沒提到分帳就是 split=me（只算我的）。說「平分」「一起」就是 equal，participants 要列出所有人，包含「我」。「三個人」「大家」＝全部成員。',
+    '- 一句話列了好幾筆，句尾的「誰付的」「怎麼分」適用到每一筆，除非有分開講。',
     '',
     '做事方式：',
     '- 使用者描述消費、貼刷卡簡訊、或給收據照片 → 呼叫 draft_expense（一筆一次）。收據照片：用「合計」金額，品項翻成中文放在 note。',
@@ -176,12 +177,15 @@ export function runQuery(args, bundle) {
   const dec = (c) => (['TWD', 'JPY', 'KRW', 'VND', 'IDR', 'CLP', 'ISK', 'HUF'].includes(c) ? 0 : 2);
   const toNum = (minor, c) => minor / Math.pow(10, dec(c));
   const mine = (e) => { const s = e.splits.find((x) => x.memberId === meId); return s ? s.shareMinor : 0; };
-  const byCat = {}, byCur = {};
+  const byCat = {}, byCur = {}, myCur = {};
   let all = 0, my = 0;
   rows.forEach((e) => {
     all += e.amountBaseMinor; my += mine(e);
     byCat[e.category] = (byCat[e.category] || 0) + mine(e);
     byCur[e.currency] = (byCur[e.currency] || 0) + e.amountMinor;
+    // 我的份額換回原幣：照這筆「我的份額／整筆」的比例
+    const ratio = e.amountBaseMinor ? mine(e) / e.amountBaseMinor : 0;
+    myCur[e.currency] = (myCur[e.currency] || 0) + Math.round(e.amountMinor * ratio);
   });
   return {
     count: rows.length,
@@ -189,7 +193,9 @@ export function runQuery(args, bundle) {
     my_total: toNum(my, base),
     everyone_total: toNum(all, base),
     my_by_category: Object.fromEntries(Object.entries(byCat).sort((a, b) => b[1] - a[1]).map(([k, v]) => [k, toNum(v, base)])),
-    original_amount_by_currency: Object.fromEntries(Object.entries(byCur).map(([k, v]) => [k, toNum(v, k)])),
+    my_share_by_currency: Object.fromEntries(Object.entries(myCur).map(([k, v]) => [k, toNum(v, k)])),
+    everyone_by_currency: Object.fromEntries(Object.entries(byCur).map(([k, v]) => [k, toNum(v, k)])),
+    explain: 'my_* 是使用者自己分攤的部分；everyone_* 是整團合計。回答「我花多少」用 my_*，必要時補一句整團合計。',
     biggest: rows.sort((a, b) => b.amountBaseMinor - a.amountBaseMinor).slice(0, 3)
       .map((e) => ({ date: e.date, item: e.item, amount: toNum(e.amountMinor, e.currency), currency: e.currency }))
   };

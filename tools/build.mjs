@@ -15,7 +15,8 @@ writeFileSync(root + 'worker/core.gen.js', '// 自動產生，請勿手改（nod
 let html = read('web/index.html')
   .replace('<base target="_top">\n', '')
   .replace("<?!= include('styles') ?>", () => read('web/styles.html'))
-  .replace("<?!= include('script') ?>", () => read('web/script.html'));
+  .replace("<?!= include('script') ?>", () => read('web/script.html'))
+  .replace("<?!= include('ai') ?>", () => read('web/ai.html'));
 if (html.includes('<?')) throw new Error('index.html 還有沒處理的 Apps Script 樣板標記');
 mkdirSync(root + 'public', { recursive: true });
 writeFileSync(root + 'public/index.html', html);

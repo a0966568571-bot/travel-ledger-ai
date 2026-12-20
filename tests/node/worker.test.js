@@ -79,6 +79,11 @@ test('不存在的端點、失敗的寫入不會動到資料庫', async () => {
   assert.equal(env.DB.db.prepare('SELECT COUNT(*) n FROM expenses').get().n, n0);
 });
 
+test('線上沒設通行碼 → 一律擋（fail closed）', async () => {
+  const r = await worker.fetch(new Request('https://travel-ledger.example.workers.dev/api/rpc', { method: 'POST', body: JSON.stringify({ fn: 'apiBootstrap', args: [] }) }), env);
+  assert.equal(r.status, 401);
+});
+
 test('設了通行碼：沒登入擋下，登入後放行', async () => {
   const env2 = { ...env, APP_PASSCODE: 'tokyo2026' };
   const call = (cookie) => worker.fetch(new Request('http://x/api/rpc', { method: 'POST', headers: cookie ? { cookie } : {}, body: JSON.stringify({ fn: 'apiBootstrap', args: [] }) }), env2);

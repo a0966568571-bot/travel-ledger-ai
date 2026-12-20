@@ -18,15 +18,22 @@ function readCookie(req) {
   return m ? m[1] : '';
 }
 
+function isLocal(req) {
+  const h = new URL(req.url).hostname;
+  return h === 'localhost' || h === '127.0.0.1' || h === 'x';   // x＝單元測試
+}
+
 export async function isAuthed(req, env) {
-  if (!env.APP_PASSCODE) return true;          // 沒設通行碼＝本機開發模式
+  // 沒設通行碼：只有本機開發放行，線上一律擋（fail closed，避免忘了設就整個公開）
+  if (!env.APP_PASSCODE) return isLocal(req);
   return safeEqual(readCookie(req), await hmac(env.APP_PASSCODE, 'travel-ledger-v1'));
 }
 
 export async function login(req, env) {
   const body = await req.json().catch(() => ({}));
   const pass = String(body.passcode || '');
-  if (!env.APP_PASSCODE || !safeEqual(await hmac('cmp', pass), await hmac('cmp', env.APP_PASSCODE))) {
+  if (!env.APP_PASSCODE) return new Response(JSON.stringify({ ok: false, error: '管理者還沒設定通行碼' }), { status: 503, headers: { 'content-type': 'application/json' } });
+  if (!safeEqual(await hmac('cmp', pass), await hmac('cmp', env.APP_PASSCODE))) {
     await new Promise((r) => setTimeout(r, 800));   // 拖慢暴力猜測
     return new Response(JSON.stringify({ ok: false, error: '通行碼不正確' }), { status: 401, headers: { 'content-type': 'application/json' } });
   }

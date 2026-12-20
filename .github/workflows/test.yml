@@ -1,0 +1,19 @@
+name: 測試
+on:
+  push:
+  pull_request:
+jobs:
+  test:
+    # 原本的 111 個測試用 macOS 內建的 JavaScriptCore（jsc）跑，所以用 macOS runner
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: 分帳引擎＋端點測試（jsc）
+        run: ./run-tests.sh
+      - name: 組裝 Worker 與前端
+        run: node tools/build.mjs
+      - name: Worker＋D1＋AI agent 測試（node:test，模型用假的）
+        run: node --test tests/node/

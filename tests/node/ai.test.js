@@ -70,7 +70,9 @@ test('agent：查帳 → 先呼叫 query_ledger，工具結果交回模型再回
   assert.equal(r.kind, 'answer');
   assert.equal(r.text, '這趟日圓現金你花了 4,980 日圓。');
   const toolMsg = llm.seen[1].find((m) => m.role === 'tool');
-  assert.equal(JSON.parse(toolMsg.content).original_amount_by_currency.JPY, 4980);
+  const q = JSON.parse(toolMsg.content);
+  assert.equal(q.everyone_by_currency.JPY, 4980);
+  assert.equal(q.my_share_by_currency.JPY, 990 + 3000);
 });
 
 test('query_ledger：我的花費 vs 全部、分類排序', () => {

@@ -192,16 +192,43 @@ function ls(k, v){
 // ============ RPC ============
 function rpc(name){
   var args = Array.prototype.slice.call(arguments, 1);
-  return new Promise(function(res, rej){
-    google.script.run
-      .withSuccessHandler(function(r){
-        if (!r) return rej(new Error('伺服器沒有回應'));
-        if (r.ok === false) return rej(new Error(r.error));
-        res(r.data !== undefined ? r.data : r);
-      })
-      .withFailureHandler(function(e){ rej(new Error(e && e.message ? e.message : '連線失敗，請重新整理')); })
-      [name].apply(null, args);
-  });
+  return postJson('/api/rpc', { fn: name, args: args });
+}
+function postJson(url, body){
+  return fetch(url, { method: 'POST', credentials: 'same-origin',
+    headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+    .catch(function(){ throw new Error('連線失敗，請檢查網路'); })
+    .then(function(res){
+      return res.json().catch(function(){ return { ok: false, error: '伺服器回應格式錯誤' }; }).then(function(r){
+        if (res.status === 401 && r.needLogin) { showLogin(); throw new Error('請先輸入通行碼'); }
+        if (!r || r.ok === false) throw new Error((r && r.error) || '伺服器沒有回應');
+        return r.data !== undefined ? r.data : r;
+      });
+    });
+}
+function showLogin(){
+  if ($('#loginBox')) return;
+  var o = document.createElement('div');
+  o.className = 'overlay login'; o.id = 'loginBox';
+  o.innerHTML = '<div class="sheet ticket"><div class="stamp">TRIP</div><h2>✈️ 旅帳本</h2>' +
+    '<p class="muted small">請輸入通行碼（第一次使用這台裝置時才需要）</p>' +
+    '<input type="password" id="passIn" autocomplete="current-password" placeholder="通行碼">' +
+    '<button class="primary" id="passGo" style="width:100%;margin-top:10px">登機 →</button>' +
+    '<div id="passErr" class="small" style="color:var(--danger);margin-top:8px"></div></div>';
+  document.body.appendChild(o);
+  var go = function(){
+    $('#passGo').disabled = true;
+    fetch('/api/login', { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ passcode: $('#passIn').value }) })
+      .then(function(r){ return r.json(); })
+      .then(function(r){
+        if (!r.ok) { $('#passGo').disabled = false; $('#passErr').textContent = r.error || '登入失敗'; return; }
+        o.remove(); boot();
+      }).catch(function(){ $('#passGo').disabled = false; $('#passErr').textContent = '連線失敗'; });
+  };
+  $('#passGo').onclick = go;
+  $('#passIn').onkeydown = function(e){ if (e.key === 'Enter') go(); };
+  setTimeout(function(){ $('#passIn').focus(); }, 50);
 }
 function meId(){ return S.b && S.b.meId; }
 function claimed(){ return S.tripId ? ls('me:' + S.tripId) : null; }
@@ -290,7 +317,7 @@ function renderHeader(){
     h = '<button class="icon" id="hBack" title="返回" aria-label="返回">←</button>' +
         '<h1>設定 · ' + esc(S.b.trip.name) + '</h1>';
   } else if (S.tab === 'home' || !S.b) {
-    h = '<h1>旅遊分帳</h1>';
+    h = '<h1>旅帳本</h1>';
   } else {
     h = '<h1>' + esc(S.b.trip.name) + '</h1>' +
         '<button class="icon" id="hSettings" title="設定">⚙️</button>';
@@ -342,6 +369,7 @@ function render(){
   else if (S.tab === 'list') renderList(v);
   else if (S.tab === 'stats') renderStats(v);
   else if (S.tab === 'settle') renderSettle(v);
+  else if (S.tab === 'ai') renderAi(v);
   else renderSettings(v);
 }
 
@@ -1186,12 +1214,13 @@ function renderSettle(v){
   });
   $('#exportBtn').onclick = function(){
     var out = $('#exportOut');
-    out.innerHTML = '<span class="muted small">產生中，約需 10–20 秒…</span>';
+    out.innerHTML = '<span class="muted small">產生中…</span>';
     busy(true);
-    rpc('apiExportXlsx', S.tripId, claimed()).then(function(r){
+    rpc('apiExportCsv', S.tripId, claimed()).then(function(r){
       busy(false);
-      out.innerHTML = '<a href="'+r.downloadUrl+'" target="_blank" rel="noopener">⬇️ 下載 '+esc(r.fileName)+'</a>' +
-                      '<div class="small muted" style="margin-top:6px"><a href="'+r.viewUrl+'" target="_blank" rel="noopener">或直接在 Google 試算表開啟</a></div>';
+      var url = URL.createObjectURL(new Blob([r.csv], { type: 'text/csv;charset=utf-8' }));
+      out.innerHTML = '<a href="'+url+'" download="'+esc(r.fileName)+'">⬇️ 下載 '+esc(r.fileName)+'</a>' +
+                      '<div class="small muted" style="margin-top:6px">CSV 檔，Excel／Numbers／Google 試算表都能直接開</div>';
     }).catch(function(e){ out.innerHTML = ''; fail(e); });
   };
   $('#addSettle').onclick = function(){ settleSheet(meId() || S.b.members[0].id, '', ''); };

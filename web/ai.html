@@ -1,0 +1,120 @@
+<script>
+// ============ ✨ AI 記帳助理 ============
+// 打字、貼刷卡簡訊、拍收據 → AI 產生草稿 → 使用者確認才存（存檔走原本的 apiSaveExpense）
+S.ai = { log: [], img: null, busy: false };
+
+var AI_EXAMPLES = [
+  '一蘭拉麵 1980 日圓 現金 我跟小美平分',
+  '【國泰世華】您的卡片於12/19在 FAMILYMART SHIBUYA 消費 NT$352',
+  '午餐 1200 日圓，計程車 2400 日圓',
+  '這趟日圓現金我花了多少？哪一類最多？'
+];
+
+function aiMoney(amount, cur){
+  var base = (S.b && S.b.trip.baseCurrency) || 'TWD';
+  var s = esc(Number(amount).toLocaleString() + ' ' + cur);
+  if (cur !== base) {
+    var c = S.b.currencies.filter(function(x){ return x.code === cur; })[0];
+    if (c) s += ' <span class="muted small">≈ ' + Math.round(Number(amount) * c.rate).toLocaleString() + ' ' + esc(base) + '</span>';
+  }
+  return s;
+}
+function aiSplitText(d){
+  if (d.splitMethod === 'EQUAL') return d.participants.map(nameOf).join('、') + ' 平分';
+  return '全部算 ' + nameOf(d.targetMemberId);
+}
+
+function aiDraftCard(d, li, di){
+  var h = '<div class="draft ticket' + (d.saved ? ' saved' : '') + '">';
+  h += '<div class="spread"><b>' + esc(d.item) + '</b><span class="pay ' + (d.payment === 'card' ? 'card' : 'cash') + '">' + (d.payment === 'card' ? '💳 刷卡' : '💴 現金') + '</span></div>';
+  h += '<div class="amt">' + aiMoney(d.amount, d.currency) + '</div>';
+  h += '<div class="small muted">' + esc(d.date) + '・' + esc(d.category) + '・' + esc(nameOf(d.payerMemberId)) + ' 付・' + esc(aiSplitText(d)) + '</div>';
+  if (d.note) h += '<div class="small" style="margin-top:4px">📝 ' + esc(d.note) + '</div>';
+  (d.warnings || []).forEach(function(w){ h += '<div class="warn small">⚠️ ' + esc(w) + '</div>'; });
+  if (d.saved) h += '<div class="stamp done">已記帳</div>';
+  else h += '<div class="row" style="margin-top:8px;gap:8px"><button class="primary small aiSave" data-l="'+li+'" data-d="'+di+'">✓ 存這筆</button>' +
+            '<button class="ghost small aiEdit" data-l="'+li+'" data-d="'+di+'">✏️ 修改</button></div>';
+  return h + '</div>';
+}
+
+function renderAi(v){
+  var h = '<div class="card note-paper">';
+  h += '<h2 style="margin-top:0">✨ AI 記帳助理</h2>';
+  h += '<p class="small muted" style="margin-top:-6px">用講的、貼刷卡簡訊、或拍收據，AI 幫你整理成帳；你按「存這筆」才會記進去。</p>';
+  h += '<div class="chips">' + AI_EXAMPLES.map(function(t, i){ return '<button class="chip aiEx" data-i="'+i+'">' + esc(t.length > 18 ? t.slice(0, 18) + '…' : t) + '</button>'; }).join('') + '</div>';
+  h += '<textarea id="ai_text" rows="3" maxlength="600" placeholder="例：一蘭拉麵 1980 日圓 現金 我跟小美平分"></textarea>';
+  if (S.ai.img) h += '<div class="aiImg"><img src="' + S.ai.img + '" alt="收據"><button class="ghost small" id="aiImgX">✕ 移除照片</button></div>';
+  h += '<div class="row" style="gap:8px;margin-top:8px">' +
+       '<label class="btn ghost" style="margin:0">📷 收據<input type="file" accept="image/*" id="ai_file" hidden></label>' +
+       '<button class="primary" id="aiGo" style="flex:1"' + (S.ai.busy ? ' disabled' : '') + '>' + (S.ai.busy ? 'AI 正在看…' : '送出 ✈️') + '</button></div>';
+  h += '</div>';
+
+  if (S.ai.busy) h += '<div class="card aiThinking"><span class="plane">✈️</span> AI 正在整理，大約 5–15 秒…</div>';
+  for (var li = S.ai.log.length - 1; li >= 0; li--) {
+    var e = S.ai.log[li];
+    h += '<div class="card aiTurn">';
+    h += '<div class="bubble me">' + (e.img ? '📷 收據照片　' : '') + esc(e.text || '') + '</div>';
+    if (e.error) h += '<div class="bubble ai err">' + esc(e.error) + '</div>';
+    if (e.res) {
+      if (e.res.text) h += '<div class="bubble ai">' + esc(e.res.text) + '</div>';
+      (e.res.drafts || []).forEach(function(d, di){ h += aiDraftCard(d, li, di); });
+      var tools = (e.res.steps || []).map(function(s){ return esc(s.tool); }).join(' → ') || '沒有呼叫工具';
+      h += '<div class="tiny muted">🛠 ' + tools + '・' + (e.res.ms / 1000).toFixed(1) + ' 秒</div>';
+    }
+    h += '</div>';
+  }
+  v.innerHTML = h;
+
+  $$('.aiEx').forEach(function(b){ b.onclick = function(){ $('#ai_text').value = AI_EXAMPLES[+b.getAttribute('data-i')]; $('#ai_text').focus(); }; });
+  $('#ai_file').onchange = function(){
+    compressImage(this.files[0], 1400, 0.8).then(function(u){ S.ai.img = u; renderAi(v); }).catch(fail);
+  };
+  if ($('#aiImgX')) $('#aiImgX').onclick = function(){ S.ai.img = null; renderAi(v); };
+  $('#aiGo').onclick = aiSend;
+  $$('.aiSave').forEach(function(b){ b.onclick = function(){ aiSave(+b.getAttribute('data-l'), +b.getAttribute('data-d')); }; });
+  $$('.aiEdit').forEach(function(b){ b.onclick = function(){ aiEdit(+b.getAttribute('data-l'), +b.getAttribute('data-d')); }; });
+}
+
+function aiSend(){
+  var text = $('#ai_text').value.trim();
+  if (!text && !S.ai.img) return toast('先輸入內容或拍一張收據', true);
+  var entry = { text: text, img: S.ai.img };
+  S.ai.log.push(entry); S.ai.img = null; S.ai.busy = true;
+  renderAi($('#view'));
+  postJson('/api/ai', { tripId: S.tripId, text: text, image: entry.img, claimedMemberId: claimed() })
+    .then(function(r){ entry.res = r; })
+    .catch(function(e){ entry.error = e.message; })
+    .then(function(){ S.ai.busy = false; if (S.tab === 'ai') renderAi($('#view')); });
+}
+
+function aiPayload(d){
+  return { id: null, tripId: S.tripId, date: d.date, item: d.item, amount: d.amount, currency: d.currency,
+    category: d.category, note: d.note, prepaid: false, payerMemberId: d.payerMemberId, splitMethod: d.splitMethod,
+    rateUsed: '', participants: d.participants, shares: [], exact: [], targetMemberId: d.targetMemberId,
+    claimedMemberId: claimed() };
+}
+
+function aiSave(li, di){
+  var e = S.ai.log[li], d = e.res.drafts[di];
+  busy(true);
+  rpc('apiSaveExpense', aiPayload(d)).then(function(r){
+    // 收據照片只附在這則訊息的第一筆
+    if (e.img && !e.imgUsed) { e.imgUsed = true; return rpc('apiUploadReceipt', r.expenseId, e.img, 'receipt.jpg').then(function(){ return refresh(); }); }
+    S.b = r.bundle; cacheSet('trip:' + S.tripId, r.bundle);
+  }).then(function(){
+    busy(false); d.saved = true; toast('已記帳 ✓');
+    refreshBoot().catch(function(){});
+    renderAi($('#view'));
+  }).catch(fail);
+}
+
+function aiEdit(li, di){
+  var e = S.ai.log[li], d = e.res.drafts[di];
+  var f = blankForm();
+  ['date','item','amount','currency','category','note','payerMemberId','splitMethod','targetMemberId'].forEach(function(k){ f[k] = d[k]; });
+  f.participants = d.participants.slice();
+  if (e.img && !e.imgUsed) { f.pendingReceipt = e.img; f.pendingName = 'receipt.jpg'; e.imgUsed = true; }
+  S.form = f; S.editId = null;
+  go('add');
+}
+</script>
