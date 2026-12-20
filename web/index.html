@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <base target="_top">
+  <meta charset="utf-8">
+  <title>旅遊分帳</title>
+  <?!= include('styles') ?>
+</head>
+<body>
+  <header><div class="row" id="hdr"><h1>旅遊分帳</h1></div></header>
+  <main class="wrap" id="view"><div class="loading">載入中…</div></main>
+  <nav>
+    <button data-tab="home"><span class="i">🏠</span>首頁</button>
+    <button data-tab="add"><span class="i">➕</span>記帳</button>
+    <button data-tab="list"><span class="i">📝</span>明細</button>
+    <button data-tab="stats"><span class="i">📊</span>統計</button>
+    <button data-tab="settle"><span class="i">🤝</span>結算</button>
+  </nav>
+  <?!= include('script') ?>
+</body>
+</html>

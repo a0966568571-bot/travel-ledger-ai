@@ -1,0 +1,21 @@
+# 本機備份與舊資料，絕對不要進 git
+backup/
+*.db
+*.sqlite
+*.sqlite3
+
+# Apps Script 本機工具
+.clasp.json
+node_modules/
+.DS_Store
+
+# 匯出的檔案
+out/
+*.xlsx
+preview.local.html
+
+# Cloudflare
+.wrangler/
+.dev.vars
+worker/core.gen.js
+public/index.html

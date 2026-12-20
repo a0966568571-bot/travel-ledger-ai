@@ -1,0 +1,150 @@
+<style>
+/* ===== 色系 =====
+   固定為「櫻花粉 + 白底」，不提供切換。
+   要調整整體色調時只改下面這一組變數即可，全站會一起變。 */
+
+:root{
+  --bg:#ffffff;          /* 頁面底色：純白 */
+  --card:#ffffff;        /* 卡片底色 */
+  --ink:#2a1f25;         /* 主要文字 */
+  --muted:#8b7b83;       /* 次要文字 */
+  --line:#f0dfe5;        /* 分隔線、邊框 */
+  --accent:#f9b6c6;      /* 主色（按鈕、選取狀態、圖表主色） */
+  --accent-soft:#fce7ee; /* 主色的極淡版（選取底色） */
+  --chip:#f8eef1;        /* 標籤底色 */
+  --accent-block:#f9b6c6;/* 重點區塊的實心粉（首頁「建立新旅程」） */
+  --block-line:#f9b6c6;  /* 重點區塊的邊框 */
+  --good:#2f8f6a;        /* 正數 */
+  --bad:#c9455c;         /* 負數 */
+
+  --shadow:0 1px 2px rgba(80,40,60,.06),0 1px 3px rgba(80,40,60,.05);
+  --safe: env(safe-area-inset-bottom, 0px);
+  --cat1:#f9b6c6; --cat2:#f0a05a; --cat3:#6fb3cf; --cat4:#7ec59f;
+  --cat5:#b98ad4; --cat6:#eec257; --cat7:#7f9ec9; --cat8:#e0836f;
+  color-scheme: light;   /* 固定淺色，不跟隨系統深色模式 */
+}
+
+*{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body{
+  background:var(--bg); color:var(--ink);
+  font:15px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans TC","PingFang TC",sans-serif;
+  padding-bottom:calc(78px + var(--safe));
+  -webkit-text-size-adjust:100%;
+}
+.wrap{max-width:720px;margin:0 auto;padding:12px}
+
+header{position:sticky;top:0;z-index:20;background:var(--bg);
+  padding:10px 12px 8px;border-bottom:1px solid var(--line)}
+header .row{max-width:720px;margin:0 auto;display:flex;align-items:center;gap:8px}
+header h1{font-size:17px;margin:0;flex:1;font-weight:650;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+header button.icon{border:0;background:transparent;font-size:19px;padding:6px 8px;line-height:1;
+  color:var(--ink);min-width:38px}
+header button.icon:active{background:var(--accent-soft);border-radius:8px}
+
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;
+  padding:14px;margin-bottom:12px;box-shadow:var(--shadow)}
+.card h2{font-size:14px;margin:0 0 10px;color:var(--muted);font-weight:650;letter-spacing:.02em}
+.card.tappable{cursor:pointer}
+.card.tappable:active{background:var(--accent-soft)}
+
+/* 重點區塊：實心粉底。內部把次要色改深，維持在粉底上的可讀性 */
+.card.accent{
+  background:var(--accent-block); border-color:var(--block-line);
+  --muted:#5b4450; --line:#ef9cb2; --chip:#fbd0da;
+  --good:#14624a; --bad:#8f1f31; --card:var(--accent-block);
+}
+.card.accent.tappable:active{background:var(--accent-block);filter:brightness(.95)}
+
+label{display:block;font-size:12px;color:var(--muted);margin:10px 0 4px;font-weight:650}
+input,select,textarea{width:100%;padding:11px 12px;border:1px solid var(--line);
+  border-radius:10px;background:var(--card);color:var(--ink);font-size:16px;font-family:inherit}
+input:focus,select:focus,textarea:focus{outline:2px solid var(--accent-soft);border-color:var(--accent)}
+textarea{min-height:60px;resize:vertical}
+input[type=file]{padding:8px;font-size:13px}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+
+button{font:inherit;cursor:pointer;border-radius:10px;border:1px solid var(--line);
+  background:var(--card);color:var(--ink);padding:10px 14px;white-space:nowrap}
+button.primary{background:var(--accent);border-color:var(--accent);color:var(--ink);
+  font-weight:650;width:100%;padding:13px}
+button.ghost{background:transparent}
+button.danger{color:var(--bad);border-color:var(--line)}
+button:active{transform:translateY(1px)}
+button[disabled]{opacity:.5;pointer-events:none}
+
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{padding:7px 12px;border-radius:999px;background:var(--chip);border:1px solid transparent;
+  font-size:13px;cursor:pointer;user-select:none}
+.chip.on{background:var(--accent);border-color:var(--accent);color:var(--ink);font-weight:650}
+.chip.sm{padding:5px 10px;font-size:12px}
+.chip.add{border:1px dashed var(--line);background:transparent;color:var(--muted)}
+
+.row{display:flex;align-items:center;gap:8px}
+.spread{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.muted{color:var(--muted)} .small{font-size:12px}
+.num{font-variant-numeric:tabular-nums}
+.pos{color:var(--good)} .neg{color:var(--bad)}
+.sep{height:1px;background:var(--line);margin:12px 0}
+.big{font-size:30px;font-weight:700;letter-spacing:-.01em}
+
+.item{padding:11px 0;border-bottom:1px solid var(--line);cursor:pointer}
+.item:last-child{border-bottom:0}
+.item .t{font-weight:650}
+.daygroup{margin-top:14px}
+.daygroup > .d{font-size:12px;color:var(--muted);font-weight:700;padding:6px 0}
+
+.bar{height:8px;background:var(--chip);border-radius:99px;overflow:hidden}
+.bar > i{display:block;height:100%;background:var(--accent)}
+.bar.over > i{background:var(--bad)}
+.dot{width:10px;height:10px;border-radius:3px;flex:0 0 auto}
+
+.pie{display:block;margin:4px auto 10px}
+.legend{display:grid;grid-template-columns:1fr;gap:7px}
+@media (min-width:420px){ .legend{grid-template-columns:1fr 1fr} }
+
+.thumb{width:100%;max-height:260px;object-fit:cover;border-radius:10px;
+  border:1px solid var(--line);display:block}
+.thumb.sm{width:44px;height:44px;object-fit:cover;border-radius:8px}
+
+nav{position:fixed;left:0;right:0;bottom:0;z-index:30;background:var(--card);
+  border-top:1px solid var(--line);display:flex;padding-bottom:var(--safe)}
+nav button{flex:1;border:0;background:transparent;border-radius:0;padding:9px 2px 7px;
+  font-size:11px;color:var(--muted);display:flex;flex-direction:column;align-items:center;gap:3px}
+nav button .i{font-size:19px;line-height:1}
+nav button.on{color:var(--ink);font-weight:700}
+
+.toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(86px + var(--safe));
+  background:#2a1f25;color:#fff;padding:11px 18px;border-radius:10px;font-size:14px;z-index:60;
+  max-width:88vw;text-align:center;box-shadow:0 8px 24px rgba(0,0,0,.22)}
+.toast.err{background:var(--bad)}
+.overlay{position:fixed;inset:0;background:rgba(40,20,30,.45);z-index:50;
+  display:flex;align-items:flex-end;justify-content:center}
+.sheet{background:var(--card);width:100%;max-width:720px;border-radius:18px 18px 0 0;
+  padding:18px 16px calc(18px + var(--safe));max-height:88vh;overflow:auto}
+.sheet h3{margin:0 0 12px;font-size:16px}
+.loading{padding:40px 0;text-align:center;color:var(--muted)}
+.empty{padding:28px 8px;text-align:center;color:var(--muted);font-size:14px}
+.badge{display:inline-block;padding:2px 7px;border-radius:6px;background:var(--chip);
+  font-size:11px;color:var(--muted)}
+.badge.pre{background:var(--accent);color:var(--ink);font-weight:650}
+
+/* 金額計算機 */
+.calc-input{cursor:pointer;caret-color:transparent}
+.calc-expr{font-size:18px;color:var(--muted);text-align:right;min-height:26px;word-break:break-all}
+.calc-res{font-size:30px;font-weight:700;text-align:right;min-height:40px;margin:2px 0 12px}
+.calc-res.neg{font-size:15px;font-weight:600}
+.calc-keys{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.calc-keys button{height:54px;font-size:22px;border:0;border-radius:12px;background:var(--chip);color:var(--ink)}
+.calc-keys button.op{background:var(--accent);font-weight:700}
+.calc-keys button:active{filter:brightness(.94)}
+
+/* 建立旅程：幣別選單（一排四格） */
+.curgrid{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin:2px 0 6px}
+.curchip{margin:0;padding:9px 2px;text-align:center;justify-content:center;white-space:nowrap;font-size:14px;position:relative}
+.curmore select{position:absolute;inset:0;width:100%;height:100%;opacity:0;padding:0;border:0;cursor:pointer}
+.currow{margin:6px 0;gap:6px}
+.curtag{min-width:84px;flex:0 0 auto;font-weight:650}
+.nrm{flex:0 0 auto;padding:6px 9px;border:0}
+</style>

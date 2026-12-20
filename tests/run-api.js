@@ -1,0 +1,9 @@
+load('tests/framework.js');
+load('tests/gas-mocks.js');
+load('core/Money.js');
+load('core/Split.js');
+load('core/Settle.js');
+load('core/Db.js');
+load('core/Api.js');
+load('tests/api.test.js');
+report();

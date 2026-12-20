@@ -1,0 +1,1441 @@
+<script>
+// ============ 狀態 ============
+var S = {
+  boot: null, tripId: null, b: null, tab: 'home',
+  showCreate: false, form: null, editId: null,
+  filter: { q: '', cat: '', payer: '' },
+  prevTab: 'home'          // 進設定前所在的分頁，供返回鍵使用
+};
+
+var ZERO_DEC = ['TWD','JPY','KRW','VND','IDR','CLP','ISK','HUF'];
+function dec(c){ return ZERO_DEC.indexOf(String(c||'').toUpperCase())>=0 ? 0 : 2; }
+function fmt(minor, c){
+  c = c || 'TWD';
+  var d = dec(c), neg = minor < 0, a = Math.abs(Math.round(minor)), s;
+  if (d === 0) s = String(a);
+  else { var f = Math.pow(10,d), i = Math.floor(a/f); s = i + '.' + String(a - i*f + f).slice(1); }
+  var p = s.split('.');
+  p[0] = p[0].replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  return (neg ? '-' : '') + p.join('.');
+}
+function esc(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, function(m){
+  return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]; }); }
+function $(s, r){ return (r||document).querySelector(s); }
+function $$(s, r){ return Array.prototype.slice.call((r||document).querySelectorAll(s)); }
+function todayStr(){
+  var d = new Date(), p = function(n){ return (n<10?'0':'')+n; };
+  return d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate());
+}
+
+// ============ 本機快取：先顯示上次的資料，再到背景更新 ============
+function cacheGet(k){ try { var s = localStorage.getItem('cache1:' + k); return s ? JSON.parse(s) : null; } catch(e){ return null; } }
+function cacheSet(k, v){ try { localStorage.setItem('cache1:' + k, JSON.stringify(v)); } catch(e){} }
+function cacheDel(k){ try { localStorage.removeItem('cache1:' + k); } catch(e){} }
+function sameData(a, b){ try { return JSON.stringify(a) === JSON.stringify(b); } catch(e){ return false; } }
+function overlayOpen(){ return !!document.querySelector('.overlay'); }
+function typing(){ var a = document.activeElement; return !!a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && !a.readOnly; }
+function formDirty(){ var f = S.form; return S.tab === 'add' && !!f && !!(f.id || f.item || f.amount || f.note); }
+
+// CALC-BEGIN ============ 計算機（純函式；tests/calc.test.js 會把這段抽出來測） ============
+// 用 BigInt 分數做精確運算，避免 0.1 + 0.2 這種浮點誤差；最後依幣別小數位四捨五入（遠離 0）
+var CALC_OPS = { '+': '+', '-': '-', '−': '-', '*': '*', '×': '*', '/': '/', '÷': '/' };
+var CALC_B0 = BigInt(0), CALC_B1 = BigInt(1), CALC_B2 = BigInt(2);
+var CALC_TAIL = /[+\-−*×\/÷.]+$/;
+
+function calcIsOp(ch){ return Object.prototype.hasOwnProperty.call(CALC_OPS, ch); }
+
+/** 按下一個鍵之後的新算式 */
+function calcPress(expr, key){
+  expr = String(expr || '');
+  if (key === '⌫') return expr.slice(0, -1);
+  var last = expr.slice(-1);
+  if (calcIsOp(key)) {
+    var minus = CALC_OPS[key] === '-';
+    if (last === '.') { expr = expr.slice(0, -1); last = expr.slice(-1); }
+    if (expr === '') return minus ? '−' : '';
+    if (!calcIsOp(last)) return expr + key;
+    if (minus && CALC_OPS[last] !== '-') return expr + '−';      // 5× 再按 − → 乘以負數
+    var base = expr.replace(/[+\-−*×\/÷]+$/, '');
+    return base === '' ? expr : base + key;                         // 換掉剛剛按的運算子
+  }
+  var num = expr.match(/[0-9.,]*$/)[0];
+  if (key === '.') return num.indexOf('.') >= 0 ? expr : expr + (num === '' ? '0.' : '.');
+  if (/^[0-9]$/.test(key)) {
+    if (num.replace(/[^0-9]/g, '').length >= 12) return expr;      // 單一數字最多 12 位
+    if (num === '0') return expr.slice(0, -1) + key;               // 不會出現 007
+    return expr + key;
+  }
+  return expr;
+}
+
+function calcGcd(a, b){
+  if (a < CALC_B0) a = -a;
+  if (b < CALC_B0) b = -b;
+  while (b !== CALC_B0) { var t = a % b; a = b; b = t; }
+  return a;
+}
+function calcNorm(r){
+  var n = r.n, d = r.d;
+  if (d < CALC_B0) { n = -n; d = -d; }
+  var g = calcGcd(n, d);
+  if (g > CALC_B1) { n = n / g; d = d / g; }
+  return { n: n, d: d };
+}
+function calcRat(str){
+  var s = String(str).replace(/,/g, '');
+  if (!/^(\d+\.?\d*|\.\d+)$/.test(s)) return null;
+  var parts = s.split('.'), frac = parts[1] || '';
+  return calcNorm({ n: BigInt((parts[0] || '0') + frac), d: BigInt('1' + new Array(frac.length + 1).join('0')) });
+}
+function calcParse(expr){
+  var s = String(expr || '').replace(/\s+/g, '');
+  if (!s) return { error: '請輸入金額' };
+  var toks = [], i = 0;
+  while (true) {
+    var neg = false;
+    if (CALC_OPS[s.charAt(i)] === '-') { neg = true; i++; }
+    var m = s.slice(i).match(/^[0-9.,]+/);
+    if (!m) return { error: i >= s.length ? '算式不完整' : '看不懂的內容：' + s.slice(i) };
+    var r = calcRat(m[0]);
+    if (!r) return { error: '數字格式不對：' + m[0] };
+    toks.push(neg ? { n: -r.n, d: r.d } : r);
+    i += m[0].length;
+    if (i >= s.length) break;
+    var op = s.charAt(i);
+    if (!calcIsOp(op)) return { error: '看不懂的符號：' + op };
+    toks.push(CALC_OPS[op]);
+    i++;
+  }
+  return { toks: toks };
+}
+function calcReduce(toks){
+  var terms = [toks[0]], ops = [];
+  for (var i = 1; i < toks.length; i += 2) {
+    var op = toks[i], v = toks[i + 1];
+    if (op === '*' || op === '/') {
+      var a = terms.pop();
+      if (op === '/' && v.n === CALC_B0) return { error: '不能除以 0' };
+      terms.push(op === '*' ? calcNorm({ n: a.n * v.n, d: a.d * v.d })
+                            : calcNorm({ n: a.n * v.d, d: a.d * v.n }));
+    } else {
+      ops.push(op); terms.push(v);
+    }
+  }
+  var acc = terms[0];
+  for (var j = 0; j < ops.length; j++) {
+    var b = terms[j + 1];
+    acc = calcNorm({ n: ops[j] === '+' ? acc.n * b.d + b.n * acc.d : acc.n * b.d - b.n * acc.d, d: acc.d * b.d });
+  }
+  return { value: acc };
+}
+/**
+ * 算出結果。decimals 是幣別小數位（台幣 0、澳幣 2）。
+ * partial=true 給即時預覽：忽略尾端還沒打完的運算子。
+ * 回傳 { ok:true, minor, value } 或 { ok:false, error }
+ */
+function calcEval(expr, decimals, partial){
+  var s = String(expr || '');
+  if (partial) s = s.replace(CALC_TAIL, '');
+  var p = calcParse(s);
+  if (p.error) return { ok: false, error: p.error };
+  var e = calcReduce(p.toks);
+  if (e.error) return { ok: false, error: e.error };
+  var scale = BigInt('1' + new Array((decimals || 0) + 1).join('0'));
+  var num = e.value.n * scale, q = num / e.value.d, rem = num % e.value.d;
+  if ((rem < CALC_B0 ? -rem : rem) * CALC_B2 >= e.value.d) q = q + (num < CALC_B0 ? -CALC_B1 : CALC_B1);
+  var lim = BigInt(Number.MAX_SAFE_INTEGER);
+  if (q > lim || q < -lim) return { ok: false, error: '金額太大' };
+  var minor = Number(q);
+  return { ok: true, minor: minor, value: calcPlain(minor, decimals || 0) };
+}
+function calcPlain(minor, decimals){
+  if (!decimals) return String(minor);
+  var neg = minor < 0, a = Math.abs(minor), f = Math.pow(10, decimals), i = Math.floor(a / f);
+  return (neg ? '-' : '') + i + '.' + String(a - i * f + f).slice(1);
+}
+// CALC-END
+
+// CURR-BEGIN ============ 建立旅程的幣別選單（純函式；tests/currency.test.js 會抽出來測） ============
+// ref 是「1 單位約等於幾台幣」的大概量級，只當匯率欄的淺灰提示，不會自動填入
+var CURRENCY_INFO = {
+  JPY: { flag: '🇯🇵', ref: 0.21 },  KRW: { flag: '🇰🇷', ref: 0.023 }, USD: { flag: '🇺🇸', ref: 32 },
+  EUR: { flag: '🇪🇺', ref: 35 },    HKD: { flag: '🇭🇰', ref: 4.1 },   AUD: { flag: '🇦🇺', ref: 21 },
+  THB: { flag: '🇹🇭', ref: 0.95 },  VND: { flag: '🇻🇳', ref: 0.0012 }, SGD: { flag: '🇸🇬', ref: 24 },
+  CNY: { flag: '🇨🇳', ref: 4.4 },   GBP: { flag: '🇬🇧', ref: 41 },    MYR: { flag: '🇲🇾', ref: 7.2 },
+  MOP: { flag: '🇲🇴', ref: 4 },     PHP: { flag: '🇵🇭', ref: 0.56 },  IDR: { flag: '🇮🇩', ref: 0.002 },
+  NZD: { flag: '🇳🇿', ref: 19 },    CAD: { flag: '🇨🇦', ref: 23 },    CHF: { flag: '🇨🇭', ref: 37 }
+};
+var COMMON_CURRENCIES = ['JPY', 'KRW', 'USD', 'EUR', 'HKD', 'AUD'];
+var ALL_CURRENCIES = COMMON_CURRENCIES.concat(['THB', 'VND', 'SGD', 'CNY', 'GBP', 'MYR', 'MOP', 'PHP', 'IDR', 'NZD', 'CAD', 'CHF']);
+var CURRENCY_CHIP_SLOTS = 6;
+
+/** 按鈕上的 6 個幣別：用過的排前面，不夠再用常用幣別補；其餘 18 個裡的幣別放進「更多」 */
+function currencyChips(used){
+  var chips = [];
+  (used || []).forEach(function(c){
+    c = String(c || '').trim().toUpperCase();
+    if (/^[A-Z]{3}$/.test(c) && c !== 'TWD' && chips.indexOf(c) < 0 && chips.length < CURRENCY_CHIP_SLOTS) chips.push(c);
+  });
+  COMMON_CURRENCIES.forEach(function(c){
+    if (chips.length < CURRENCY_CHIP_SLOTS && chips.indexOf(c) < 0) chips.push(c);
+  });
+  return { chips: chips, more: ALL_CURRENCIES.filter(function(c){ return chips.indexOf(c) < 0; }) };
+}
+function currencyLabel(code){ var i = CURRENCY_INFO[code]; return (i ? i.flag + ' ' : '') + code; }
+function currencyRefText(code){ var i = CURRENCY_INFO[code]; return i ? '約 ' + i.ref : '匯率'; }
+// CURR-END
+function ls(k, v){
+  try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); }
+  catch(e){ return null; }
+}
+
+// ============ RPC ============
+function rpc(name){
+  var args = Array.prototype.slice.call(arguments, 1);
+  return new Promise(function(res, rej){
+    google.script.run
+      .withSuccessHandler(function(r){
+        if (!r) return rej(new Error('伺服器沒有回應'));
+        if (r.ok === false) return rej(new Error(r.error));
+        res(r.data !== undefined ? r.data : r);
+      })
+      .withFailureHandler(function(e){ rej(new Error(e && e.message ? e.message : '連線失敗，請重新整理')); })
+      [name].apply(null, args);
+  });
+}
+function meId(){ return S.b && S.b.meId; }
+function claimed(){ return S.tripId ? ls('me:' + S.tripId) : null; }
+function nameOf(id){
+  var m = S.b.members.filter(function(x){ return x.id === id; })[0];
+  return m ? m.name : '(已移除)';
+}
+
+function toast(msg, isErr){
+  var t = document.createElement('div');
+  t.className = 'toast' + (isErr ? ' err' : '');
+  t.textContent = msg;
+  document.body.appendChild(t);
+  setTimeout(function(){ t.remove(); }, isErr ? 4200 : 2000);
+}
+function busy(on){ $$('button.primary').forEach(function(b){ b.disabled = on; }); }
+function fail(e){ busy(false); toast(e && e.message ? e.message : String(e), true); }
+
+// ============ 啟動 ============
+function boot(){
+  var cached = cacheGet('boot');
+  if (cached) { S.boot = cached; S.showCreate = !cached.trips.length; S.tab = 'home'; render(); }
+  else $('#view').innerHTML = '<div class="loading">載入中…</div>';
+  rpc('apiBootstrap').then(function(d){
+    cacheSet('boot', d);
+    var changed = !sameData(S.boot, d);
+    S.boot = d;
+    if (!cached) { S.showCreate = !d.trips.length; S.tab = 'home'; render(); }
+    else if (changed && S.tab === 'home' && !overlayOpen() && !typing()) render();
+  }).catch(function(e){ if (cached) toast('連線失敗，目前顯示上次的資料', true); else fail(e); });
+}
+
+function openTrip(id, thenTab){
+  S.tripId = id;
+  S.form = null; S.editId = null;
+  S.filter = { q:'', cat:'', payer:'' };
+  ls('tripId', id);
+  var tab = thenTab || 'add';
+  function show(b){
+    S.b = b; S.tab = tab;
+    if (tab !== 'settings') S.prevTab = tab;
+    renderHeader(); render();
+  }
+  var cached = cacheGet('trip:' + id);
+  if (cached) show(cached);
+  else $('#view').innerHTML = '<div class="loading">載入中…</div>';
+  return rpc('apiGetTrip', id, claimed()).then(function(b){
+    cacheSet('trip:' + id, b);
+    if (S.tripId !== id) return;              // 使用者已經切到別趟旅程
+    maybeSaveMe(b);
+    if (!cached) show(b); else applyFresh(b);
+  }).catch(function(e){ if (cached) toast('連線失敗，目前顯示上次的資料', true); else fail(e); });
+}
+
+// 背景拿到新資料：內容一樣就不動；使用者正在輸入時先不重畫，免得打到一半被清掉
+function applyFresh(b){
+  if (sameData(S.b, b)) return;
+  S.b = b;
+  if (overlayOpen() || typing() || formDirty()) return;
+  renderHeader(); render();
+}
+
+// 舊版把「我是誰」記在瀏覽器；讀到之後寫回資料庫，之後手機和電腦就同步了
+function maybeSaveMe(b){
+  if (b.meSource !== 'claimed' || !b.meId) return;
+  var tripId = S.tripId;
+  rpc('apiSetMe', tripId, b.meId).then(function(){ ls('me:' + tripId, ''); }).catch(function(){});
+}
+
+function refresh(){
+  var id = S.tripId;
+  return rpc('apiGetTrip', id, claimed()).then(function(b){
+    cacheSet('trip:' + id, b);
+    if (S.tripId !== id) return;
+    S.b = b; render();
+  });
+}
+function refreshBoot(){
+  return rpc('apiBootstrap').then(function(d){ cacheSet('boot', d); S.boot = d; });
+}
+
+function renderHeader(){
+  var h = '';
+  if (S.tab === 'settings' && S.b) {
+    // 設定頁：左上角返回鍵，回到進來之前的那一頁
+    h = '<button class="icon" id="hBack" title="返回" aria-label="返回">←</button>' +
+        '<h1>設定 · ' + esc(S.b.trip.name) + '</h1>';
+  } else if (S.tab === 'home' || !S.b) {
+    h = '<h1>旅遊分帳</h1>';
+  } else {
+    h = '<h1>' + esc(S.b.trip.name) + '</h1>' +
+        '<button class="icon" id="hSettings" title="設定">⚙️</button>';
+  }
+  $('#hdr').innerHTML = h;
+  if ($('#hSettings')) $('#hSettings').onclick = function(){ go('settings'); };
+  if ($('#hBack')) $('#hBack').onclick = back;
+}
+
+function pickMe(){
+  var cur = meId();
+  sheet('<h3>你是這趟旅程的哪一位？</h3>' +
+    '<p class="muted small">存在資料庫裡，手機和電腦會同步。</p>' +
+    '<div class="chips" style="margin-top:12px">' +
+    S.b.members.map(function(m){ return '<div class="chip'+(m.id===cur?' on':'')+'" data-id="'+esc(m.id)+'">'+esc(m.name)+'</div>'; }).join('') +
+    '</div>',
+    function(close){
+      $$('.sheet .chip').forEach(function(c){
+        c.onclick = function(){
+          var id = c.getAttribute('data-id');
+          close();
+          rpc('apiSetMe', S.tripId, id).then(function(){
+            ls('me:' + S.tripId, ''); toast('已設定'); return refresh();
+          }).catch(fail);
+        };
+      });
+    });
+}
+
+function go(tab){
+  if (tab !== 'home' && !S.b) { toast('請先從首頁選一趟旅程'); tab = 'home'; }
+  if (tab === 'settings') { if (S.tab !== 'settings') S.prevTab = S.tab; }
+  else S.prevTab = tab;
+  S.tab = tab;
+  renderHeader();
+  render();
+  window.scrollTo(0, 0);
+}
+
+// 返回鍵：回到進設定之前的那一頁（從記帳進來就回記帳，從結算進來就回結算）
+function back(){ go(S.prevTab || 'home'); }
+
+function render(){
+  $$('nav button').forEach(function(b){ b.classList.toggle('on', b.getAttribute('data-tab') === S.tab); });
+  renderHeader();
+  var v = $('#view');
+  if (S.tab === 'home') renderHome(v);
+  else if (S.tab === 'add') renderAdd(v);
+  else if (S.tab === 'list') renderList(v);
+  else if (S.tab === 'stats') renderStats(v);
+  else if (S.tab === 'settle') renderSettle(v);
+  else renderSettings(v);
+}
+
+// ============ 首頁 ============
+function dateRange(t){
+  if (!t.startDate) return '';
+  return t.startDate.slice(5) + (t.endDate ? ' – ' + t.endDate.slice(5) : '');
+}
+
+function renderHome(v){
+  var h = '';
+
+  // ---- 區塊一：建立新旅程 ----
+  if (!S.showCreate) {
+    h += '<div class="card accent tappable" id="openCreate">' +
+         '<div class="spread"><div><div style="font-weight:700;font-size:16px">＋ 建立新旅程</div>' +
+         '<div class="small muted" style="margin-top:2px">設定成員、幣別與匯率</div></div>' +
+         '<div style="font-size:24px">✈️</div></div></div>';
+  } else {
+    h += '<div class="card"><div class="spread"><h2 style="margin:0">✈️ 建立新旅程</h2>' +
+         (S.boot.trips.length ? '<button class="ghost small" id="cancelCreate">取消</button>' : '') + '</div>' +
+      '<label>旅程名稱</label><input id="n_name">' +
+      '<div class="grid2"><div><label>開始日期</label><input type="date" id="n_start" value="'+todayStr()+'"></div>' +
+      '<div><label>結束日期</label><input type="date" id="n_end"></div></div>' +
+      '<label>成員（一行一位）</label>' +
+      '<textarea id="n_members" style="min-height:92px"></textarea>' +
+      '<label>這趟會用到的外幣　<span class="small muted">現金才需要；刷卡一律記台幣</span></label>' +
+      '<div class="curgrid" id="n_pick"></div>' +
+      '<div id="n_currs"></div>' +
+      '<div style="height:16px"></div><button class="primary" id="n_save">建立旅程</button></div>';
+  }
+
+  // ---- 區塊二：以往建立好的旅程 ----
+  if (S.boot.trips.length) {
+    h += '<div class="spread" style="padding:6px 4px 2px">' +
+         '<span class="small muted" style="font-weight:650">我的旅程</span>' +
+         '<span class="small muted">' + S.boot.trips.length + ' 趟</span></div>';
+    S.boot.trips.forEach(function(t){
+      h += '<div class="card tappable trip" data-id="'+esc(t.id)+'">' +
+        '<div class="spread"><div style="min-width:0">' +
+          '<div style="font-weight:700;font-size:16px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+esc(t.name)+'</div>' +
+          '<div class="small muted" style="margin-top:3px">' +
+            (dateRange(t) ? esc(dateRange(t)) + '　' : '') +
+            esc(t.memberNames.join('、')) +
+          '</div>' +
+        '</div>' +
+        '<div style="text-align:right;flex:0 0 auto">' +
+          '<div class="num" style="font-weight:700">'+fmt(t.totalBaseMinor,'TWD')+'</div>' +
+          '<div class="small muted">'+t.expenseCount+' 筆</div>' +
+        '</div></div>' +
+        '<div class="row" style="margin-top:10px">' +
+          '<button class="chip sm goAdd" data-id="'+esc(t.id)+'">＋ 記一筆</button>' +
+          '<button class="chip sm goList" data-id="'+esc(t.id)+'">明細</button>' +
+          '<button class="chip sm goSettle" data-id="'+esc(t.id)+'">結算</button>' +
+        '</div></div>';
+    });
+  } else if (!S.showCreate) {
+    h += '<div class="card"><div class="empty">還沒有任何旅程</div></div>';
+  }
+  v.innerHTML = h;
+
+  if ($('#openCreate')) $('#openCreate').onclick = function(){ S.showCreate = true; renderHome(v); };
+  if ($('#cancelCreate')) $('#cancelCreate').onclick = function(){ S.showCreate = false; renderHome(v); };
+  if ($('#n_currs')) bindCreateForm(v);
+
+  $$('.card.trip').forEach(function(c){
+    c.onclick = function(e){
+      if (e.target.closest('button')) return;
+      openTrip(c.getAttribute('data-id'), 'add');
+    };
+  });
+  $$('.goAdd').forEach(function(b){ b.onclick = function(){ openTrip(b.getAttribute('data-id'), 'add'); }; });
+  $$('.goList').forEach(function(b){ b.onclick = function(){ openTrip(b.getAttribute('data-id'), 'list'); }; });
+  $$('.goSettle').forEach(function(b){ b.onclick = function(){ openTrip(b.getAttribute('data-id'), 'settle'); }; });
+}
+
+function bindCreateForm(v){
+  var pick = currencyChips(S.boot.usedCurrencies);
+  function selected(){ return $$('.ncc').map(function(i){ return i.value.trim().toUpperCase(); }).filter(Boolean); }
+
+  // 一排四格：6 個幣別＋「更多」（原生滾輪選單）＋「其他」（自己打代碼）
+  function renderPick(){
+    var sel = selected();
+    var h = pick.chips.map(function(c){
+      return '<button type="button" class="chip curchip'+(sel.indexOf(c) >= 0 ? ' on' : '')+'" data-c="'+c+'">'+esc(currencyLabel(c))+'</button>';
+    }).join('');
+    var more = pick.more.filter(function(c){ return sel.indexOf(c) < 0; });
+    h += '<div class="chip curchip curmore">更多 ▾<select id="n_more" aria-label="更多幣別">' +
+         '<option value="">選擇幣別</option>' +
+         more.map(function(c){ return '<option value="'+c+'">'+esc(currencyLabel(c))+'</option>'; }).join('') +
+         '</select></div>';
+    h += '<button type="button" class="chip curchip" id="n_other">其他</button>';
+    $('#n_pick').innerHTML = h;
+    $$('#n_pick [data-c]').forEach(function(b){
+      b.onclick = function(){
+        var code = b.getAttribute('data-c');
+        var row = $$('#n_currs .currow').filter(function(r){ return $('.ncc', r).value.trim().toUpperCase() === code; })[0];
+        if (row) { row.remove(); renderPick(); } else addRow(code);
+      };
+    });
+    $('#n_more').onchange = function(){ if (this.value) addRow(this.value); };
+    $('#n_other').onclick = function(){ addRow(''); };
+  }
+
+  function addRow(code){
+    if (code && selected().indexOf(code) >= 0) { renderPick(); return; }
+    var d = document.createElement('div');
+    d.className = 'row currow';
+    d.innerHTML = (code
+        ? '<span class="curtag">'+esc(currencyLabel(code))+'</span><input class="ncc" type="hidden" value="'+esc(code)+'">'
+        : '<input class="ncc" placeholder="代碼" maxlength="3" autocapitalize="characters" style="width:84px;flex:0 0 auto">') +
+      '<span class="small muted">1 =</span>' +
+      '<input class="ncr" inputmode="decimal" placeholder="'+esc(code ? currencyRefText(code) : '匯率')+'">' +
+      '<span class="small muted">TWD</span>' +
+      '<button type="button" class="ghost nrm" aria-label="移除">✕</button>';
+    $('#n_currs').appendChild(d);
+    $('.nrm', d).onclick = function(){ d.remove(); renderPick(); };
+    var codeIn = $('input.ncc:not([type=hidden])', d);
+    if (codeIn) {
+      codeIn.oninput = function(){
+        codeIn.value = codeIn.value.toUpperCase().replace(/[^A-Z]/g, '');
+        $('.ncr', d).placeholder = currencyRefText(codeIn.value);
+        renderPick();
+      };
+      codeIn.focus();
+    } else {
+      $('.ncr', d).focus();
+    }
+    renderPick();
+  }
+
+  renderPick();
+
+  $('#n_save').onclick = function(){
+    var names = $('#n_members').value.split('\n').map(function(s){ return s.trim(); }).filter(Boolean);
+    var currs = [], codes = $$('.ncc'), rates = $$('.ncr'), seen = {};
+    for (var i = 0; i < codes.length; i++) {
+      var code = codes[i].value.trim().toUpperCase();
+      if (!code && !rates[i].value.trim()) continue;          // 按了「其他」但沒填，直接略過
+      if (!/^[A-Z]{3}$/.test(code)) return toast('幣別代碼要是 3 個英文字母，例如 JPY', true);
+      if (code === 'TWD') return toast('台幣不用加，刷卡一律記台幣', true);
+      if (seen[code]) return toast(code + ' 重複了，請刪掉其中一列', true);
+      seen[code] = true;
+      currs.push({ code: code, rate: Number(rates[i].value) });
+    }
+    busy(true);
+    rpc('apiCreateTrip', {
+      name: $('#n_name').value, startDate: $('#n_start').value, endDate: $('#n_end').value,
+      members: names.map(function(n){ return { name: n, email: '' }; }), currencies: currs
+    }).then(function(r){
+      busy(false);
+      toast('建立成功');
+      S.showCreate = false;
+      return refreshBoot().then(function(){ return openTrip(r.tripId, 'add'); });
+    }).catch(fail);
+  };
+}
+</script>
+<script>
+// ============ 圖片壓縮（上傳前在手機端先縮小）============
+function compressImage(file, maxSide, quality){
+  maxSide = maxSide || 1600; quality = quality || 0.82;
+  return new Promise(function(res, rej){
+    if (!file) return rej(new Error('沒有選擇檔案'));
+    if (file.size > 25 * 1024 * 1024) return rej(new Error('這張照片太大了，請選小一點的'));
+    var fr = new FileReader();
+    fr.onerror = function(){ rej(new Error('讀取照片失敗')); };
+    fr.onload = function(){
+      var img = new Image();
+      img.onerror = function(){ rej(new Error('這個檔案不是有效的圖片')); };
+      img.onload = function(){
+        var w = img.width, h = img.height, s = Math.min(1, maxSide / Math.max(w, h));
+        var cv = document.createElement('canvas');
+        cv.width = Math.round(w * s); cv.height = Math.round(h * s);
+        cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+        try { res(cv.toDataURL('image/jpeg', quality)); }
+        catch(e){ rej(new Error('照片轉檔失敗')); }
+      };
+      img.src = fr.result;
+    };
+    fr.readAsDataURL(file);
+  });
+}
+
+// ============ 記帳 / 修改 ============
+function catNames(){ return (S.b.categories || []).map(function(c){ return c.name; }); }
+
+function blankForm(){
+  var me = meId() || (S.b.members[0] && S.b.members[0].id) || '';
+  return {
+    id: null, date: todayStr(), item: '', amount: '', currency: 'TWD',
+    // 大多只記自己的帳：新帳預設「某人全額 → 我」，要分帳時再切換（修改舊帳仍用那筆原本的方式）
+    category: '', note: '', payerMemberId: me, splitMethod: 'FULL',
+    participants: S.b.members.filter(function(m){ return m.active; }).map(function(m){ return m.id; }),
+    shares: {}, exact: {}, targetMemberId: me, rateUsed: '',
+    prepaid: false, receiptUrl: '', pendingReceipt: null
+  };
+}
+
+function editExpense(id){
+  var e = S.b.expenses.filter(function(x){ return x.id === id; })[0];
+  if (!e) return;
+  var m = e.splitMeta || {};
+  var shares = {}, exact = {};
+  (m.shares || []).forEach(function(s){ shares[s.memberId] = s.weight; });
+  (m.exact || []).forEach(function(s){ exact[s.memberId] = s.amount; });
+  S.form = {
+    id: e.id, date: e.date, item: e.item,
+    amount: String(e.amountMinor / Math.pow(10, dec(e.currency))),
+    currency: e.currency, category: e.category, note: e.note,
+    payerMemberId: e.payerMemberId, splitMethod: e.splitMethod,
+    participants: (m.participants && m.participants.length) ? m.participants
+                  : e.splits.map(function(s){ return s.memberId; }),
+    shares: shares, exact: exact,
+    targetMemberId: m.targetMemberId || (e.splits[0] && e.splits[0].memberId) || '',
+    rateUsed: e.currency === 'TWD' ? '' : String(e.rateUsed),
+    prepaid: !!e.prepaid, receiptUrl: e.receiptUrl || '', pendingReceipt: null
+  };
+  S.editId = e.id;
+  go('add');
+}
+
+function renderAdd(v){
+  if (!S.form) S.form = blankForm();
+  var f = S.form;
+  var actives = S.b.members.filter(function(m){ return m.active || f.participants.indexOf(m.id) >= 0; });
+  var currs = ['TWD'].concat(S.b.currencies.map(function(c){ return c.code; }));
+  var beforeTrip = S.b.trip.startDate && f.date && f.date < S.b.trip.startDate;
+
+  var h = '<div class="card">';
+  h += '<div class="spread"><h2 style="margin:0">' + (f.id ? '✏️ 修改這筆' : '➕ 新增一筆') + '</h2>';
+  if (f.id) h += '<button class="ghost small" id="cancelEdit">取消修改</button>';
+  h += '</div>';
+
+  h += '<div class="grid2"><div><label>日期</label><input type="date" id="f_date" value="'+esc(f.date)+'"></div>' +
+       '<div><label>誰付的錢</label><select id="f_payer">' +
+       actives.map(function(m){ return '<option value="'+esc(m.id)+'"'+(m.id===f.payerMemberId?' selected':'')+'>'+esc(m.name)+'</option>'; }).join('') +
+       '</select></div></div>';
+
+  h += '<label>消費項目</label><input id="f_item" value="'+esc(f.item)+'" placeholder="例如：晚餐、地鐵票">';
+
+  h += '<label>幣別　<span class="small muted">刷卡填台幣（已含手續費），現金填當地幣別</span></label>';
+  h += '<div class="chips" id="f_curr">' + currs.map(function(c){
+        return '<div class="chip'+(c===f.currency?' on':'')+'" data-c="'+esc(c)+'">'+esc(c)+'</div>'; }).join('') +
+       '</div>';
+
+  h += '<label>金額' + (f.currency !== 'TWD' ? '（' + esc(f.currency) + '）' : '') + '</label>';
+  h += '<input id="f_amount" class="calc-input" readonly inputmode="none" value="'+esc(f.amount)+'" placeholder="點一下開計算機（退款先按 −）">';
+  if (f.currency !== 'TWD') {
+    var cur = S.b.currencies.filter(function(c){ return c.code === f.currency; })[0];
+    var rate = f.rateUsed || (cur ? cur.rate : '');
+    h += '<label>匯率（1 '+esc(f.currency)+' = ? TWD）<span class="small muted">　留空用旅程設定值</span></label>';
+    h += '<input id="f_rate" inputmode="decimal" value="'+esc(f.rateUsed)+'" placeholder="'+esc(rate)+'">';
+    var amt = parseFloat(String(f.amount).replace(/,/g,''));
+    if (!isNaN(amt) && rate) {
+      h += '<div class="small muted" style="margin-top:6px">≈ ' + fmt(Math.round(amt * Number(rate)), 'TWD') + ' TWD</div>';
+    }
+  }
+
+  h += '<label>分類</label><div class="chips" id="f_cat">' +
+       catNames().map(function(c){
+         return '<div class="chip'+(c===f.category?' on':'')+'" data-v="'+esc(c)+'">'+esc(c)+'</div>'; }).join('') +
+       '<div class="chip add" id="f_addcat">＋ 新增分類</div></div>';
+
+  h += '<label>行前預付</label>' +
+       '<div class="chips"><div class="chip'+(f.prepaid?' on':'')+'" id="f_pre">' +
+       (f.prepaid ? '✓ ' : '') + '出發前就付了（機票／住宿訂金）</div></div>' +
+       (beforeTrip && !f.prepaid
+         ? '<div class="small muted" style="margin-top:6px">這個日期在旅程開始之前，通常是行前預付</div>' : '') +
+       '<div class="small muted" style="margin-top:6px">標記後不會算進「每日花費」與「平均每天」，但仍然計入分帳</div>';
+
+  h += '<div class="sep"></div>';
+  h += '<label>分帳方式</label><div class="chips" id="f_split">' +
+       [['EQUAL','平分'],['FULL','某人全額'],['SHARES','依份數'],['EXACT','自訂金額']].map(function(x){
+         return '<div class="chip'+(x[0]===f.splitMethod?' on':'')+'" data-v="'+x[0]+'">'+x[1]+'</div>'; }).join('') +
+       '</div>';
+
+  if (f.splitMethod === 'EQUAL') {
+    h += '<label>誰要分攤　<span class="small muted">可以只勾其中幾個人</span></label>';
+    h += '<div class="chips" id="f_parts">' + actives.map(function(m){
+      return '<div class="chip'+(f.participants.indexOf(m.id)>=0?' on':'')+'" data-id="'+esc(m.id)+'">'+esc(m.name)+'</div>'; }).join('') +
+      '</div><div class="small muted" style="margin-top:8px" id="perHead"></div>';
+  } else if (f.splitMethod === 'FULL') {
+    h += '<label>這筆算誰的</label><select id="f_target">' +
+      actives.map(function(m){ return '<option value="'+esc(m.id)+'"'+(m.id===f.targetMemberId?' selected':'')+'>'+esc(m.name)+'</option>'; }).join('') +
+      '</select>';
+  } else if (f.splitMethod === 'SHARES') {
+    h += '<label>各自幾份　<span class="small muted">填 0 代表不分攤</span></label>';
+    h += actives.map(function(m){
+      return '<div class="row" style="margin:6px 0"><div style="flex:1">'+esc(m.name)+'</div>' +
+             '<input style="width:96px" inputmode="numeric" class="sh" data-id="'+esc(m.id)+'" value="'+esc(f.shares[m.id]!==undefined?f.shares[m.id]:1)+'"></div>'; }).join('');
+  } else {
+    h += '<label>各自金額（'+esc(f.currency)+'）<span class="small muted">　加總要等於總金額</span></label>';
+    h += actives.map(function(m){
+      return '<div class="row" style="margin:6px 0"><div style="flex:1">'+esc(m.name)+'</div>' +
+             '<input style="width:120px" inputmode="decimal" class="ex" data-id="'+esc(m.id)+'" value="'+esc(f.exact[m.id]!==undefined?f.exact[m.id]:'')+'"></div>'; }).join('');
+    h += '<div class="small muted" id="exSum" style="margin-top:6px"></div>';
+  }
+
+  h += '<div class="sep"></div><label>收據照片</label>';
+  var shown = f.pendingReceipt || f.receiptUrl;
+  if (shown) {
+    h += '<img class="thumb" src="'+esc(shown)+'" alt="收據">' +
+         '<button class="ghost small" id="f_rmrcpt" style="margin-top:8px">移除照片</button>';
+  } else {
+    h += '<input type="file" id="f_file" accept="image/*" capture="environment">' +
+         '<div class="small muted" style="margin-top:4px">會自動縮小後上傳到你的 Google 雲端硬碟</div>';
+  }
+
+  h += '<label>備註</label><textarea id="f_note" placeholder="選填">'+esc(f.note)+'</textarea>';
+  h += '<div style="height:14px"></div><button class="primary" id="save">'+(f.id?'更新紀錄':'儲存')+'</button>';
+  h += '</div>';
+
+  v.innerHTML = h;
+  bindAdd();
+  updatePreview();
+}
+
+function readForm(){
+  var f = S.form;
+  if ($('#f_date')) f.date = $('#f_date').value;
+  if ($('#f_item')) f.item = $('#f_item').value;
+  if ($('#f_amount')) f.amount = $('#f_amount').value;
+  if ($('#f_rate')) f.rateUsed = $('#f_rate').value;
+  if ($('#f_note')) f.note = $('#f_note').value;
+  if ($('#f_payer')) f.payerMemberId = $('#f_payer').value;
+  if ($('#f_target')) f.targetMemberId = $('#f_target').value;
+  $$('.sh').forEach(function(i){ f.shares[i.getAttribute('data-id')] = i.value; });
+  $$('.ex').forEach(function(i){ f.exact[i.getAttribute('data-id')] = i.value; });
+}
+
+function updatePreview(){
+  var f = S.form;
+  var amt = parseFloat(String(f.amount).replace(/,/g, ''));
+  var head = $('#perHead');
+  if (head && !isNaN(amt) && f.participants.length) {
+    var rate = 1;
+    if (f.currency !== 'TWD') {
+      var cur = S.b.currencies.filter(function(c){ return c.code === f.currency; })[0];
+      rate = Number(f.rateUsed || (cur ? cur.rate : 0)) || 0;
+    }
+    var twd = Math.round(amt * rate);
+    head.textContent = f.participants.length + ' 人分攤，每人約 ' +
+      fmt(Math.round(twd / f.participants.length), 'TWD') + ' TWD';
+  } else if (head) head.textContent = '';
+
+  var ex = $('#exSum');
+  if (ex) {
+    var sum = 0;
+    $$('.ex').forEach(function(i){ var n = parseFloat(i.value); if (!isNaN(n)) sum += n; });
+    var diff = (isNaN(amt) ? 0 : amt) - sum;
+    ex.textContent = '已填 ' + sum + ' / 總額 ' + (isNaN(amt) ? '—' : amt) +
+                     (Math.abs(diff) > 0.0001 ? '　還差 ' + diff.toFixed(dec(f.currency)) : '　✓ 剛好');
+    ex.style.color = Math.abs(diff) > 0.0001 ? 'var(--bad)' : 'var(--good)';
+  }
+}
+
+function bindAdd(){
+  var f = S.form;
+  var rerender = function(){ renderAdd($('#view')); };
+
+  ['f_date','f_item','f_amount','f_rate','f_note','f_payer','f_target'].forEach(function(id){
+    var el = $('#' + id);
+    if (el) el.addEventListener('input', function(){ readForm(); updatePreview(); });
+  });
+  $$('.sh,.ex').forEach(function(i){ i.addEventListener('input', function(){ readForm(); updatePreview(); }); });
+
+  $$('#f_curr .chip').forEach(function(c){
+    c.onclick = function(){ readForm(); f.currency = c.getAttribute('data-c'); f.rateUsed = ''; rerender(); };
+  });
+  $$('#f_cat .chip[data-v]').forEach(function(c){
+    c.onclick = function(){ readForm();
+      f.category = (f.category === c.getAttribute('data-v')) ? '' : c.getAttribute('data-v'); rerender(); };
+  });
+  if ($('#f_addcat')) $('#f_addcat').onclick = function(){ readForm(); addCategorySheet(); };
+  if ($('#f_pre')) $('#f_pre').onclick = function(){ readForm(); f.prepaid = !f.prepaid; rerender(); };
+
+  $$('#f_split .chip').forEach(function(c){
+    c.onclick = function(){ readForm(); f.splitMethod = c.getAttribute('data-v'); rerender(); };
+  });
+  $$('#f_parts .chip').forEach(function(c){
+    c.onclick = function(){
+      readForm();
+      var id = c.getAttribute('data-id'), i = f.participants.indexOf(id);
+      if (i >= 0) f.participants.splice(i, 1); else f.participants.push(id);
+      rerender();
+    };
+  });
+
+  if ($('#f_file')) $('#f_file').onchange = function(){
+    var file = this.files && this.files[0];
+    if (!file) return;
+    toast('照片處理中…');
+    compressImage(file).then(function(dataUrl){
+      readForm();
+      if (f.id) {
+        return rpc('apiUploadReceipt', f.id, dataUrl, file.name).then(function(r){
+          f.receiptUrl = r.receiptUrl;
+          toast('收據已上傳');
+          return refresh();
+        });
+      }
+      f.pendingReceipt = dataUrl;      // 還沒存檔，等按下儲存拿到 id 再上傳
+      f.pendingName = file.name;
+      toast('照片已選好，儲存時一起上傳');
+      rerender();
+    }).catch(fail);
+  };
+  if ($('#f_rmrcpt')) $('#f_rmrcpt').onclick = function(){
+    readForm();
+    if (f.pendingReceipt) { f.pendingReceipt = null; return rerender(); }
+    rpc('apiDeleteReceipt', f.id).then(function(){
+      f.receiptUrl = ''; toast('已移除'); return refresh();
+    }).catch(fail);
+  };
+
+  if ($('#cancelEdit')) $('#cancelEdit').onclick = function(){ S.form = null; S.editId = null; go('list'); };
+  $('#save').onclick = saveExpense;
+}
+
+function addCategorySheet(){
+  sheet('<h3>新增分類</h3><label>分類名稱</label><input id="nc_name" placeholder="例如：伴手禮" maxlength="12">' +
+        '<div style="height:14px"></div><button class="primary" id="nc_ok">新增</button>',
+    function(close){
+      $('#nc_name').focus();
+      $('#nc_ok').onclick = function(){
+        var n = $('#nc_name').value.trim();
+        rpc('apiAddCategory', S.tripId, n).then(function(){
+          close();
+          S.form.category = n;
+          return refresh();
+        }).catch(fail);
+      };
+    });
+}
+
+// ============ 金額計算機 ============
+function openCalc(){
+  readForm();
+  var f = S.form, d = dec(f.currency);
+  var expr = String(f.amount || '').replace(/-/g, '−');
+  var keys = ['7','8','9','÷','4','5','6','×','1','2','3','−','.','0','⌫','+'];
+  sheet(
+    '<div class="calc-expr num" id="cExpr"></div>' +
+    '<div class="calc-res num" id="cRes"></div>' +
+    '<div class="calc-keys">' + keys.map(function(k){
+      return '<button type="button" class="'+(calcIsOp(k)?'op':'')+'" data-k="'+k+'">'+k+'</button>';
+    }).join('') + '</div>' +
+    '<div class="grid2" style="margin-top:10px">' +
+      '<button type="button" id="cClr">清除</button>' +
+      '<button type="button" class="primary" id="cOk">確定</button></div>',
+    function(close){
+      function show(){
+        $('#cExpr').textContent = expr ? expr.replace(/([0-9.])([+−×÷])/g, '$1 $2 ') : '';
+        var r = calcEval(expr, d, true);
+        $('#cRes').className = 'calc-res num';
+        $('#cRes').textContent = r.ok ? '= ' + fmt(r.minor, f.currency) : (expr ? '' : '0');
+      }
+      $$('.calc-keys button').forEach(function(b){
+        b.onclick = function(){ expr = calcPress(expr, b.getAttribute('data-k')); show(); };
+      });
+      $('#cClr').onclick = function(){ expr = ''; show(); };
+      $('#cOk').onclick = function(){
+        if (!expr) { f.amount = ''; close(); render(); return; }
+        var r = calcEval(expr, d, false);
+        if (!r.ok) { $('#cRes').className = 'calc-res neg'; $('#cRes').textContent = r.error; return; }
+        f.amount = r.value; close(); render();
+      };
+      show();
+    });
+}
+
+function saveExpense(){
+
+  readForm();
+  var f = S.form;
+  var p = {
+    id: f.id, tripId: S.tripId, date: f.date, item: f.item, amount: f.amount,
+    currency: f.currency, category: f.category, note: f.note, prepaid: !!f.prepaid,
+    payerMemberId: f.payerMemberId, splitMethod: f.splitMethod,
+    rateUsed: f.currency === 'TWD' ? '' : f.rateUsed,
+    participants: f.participants,
+    shares: Object.keys(f.shares).map(function(id){ return { memberId: id, weight: Number(f.shares[id]) || 0 }; }),
+    exact: Object.keys(f.exact).filter(function(id){ return String(f.exact[id]).trim() !== ''; })
+             .map(function(id){ return { memberId: id, amount: f.exact[id] }; }),
+    targetMemberId: f.targetMemberId,
+    claimedMemberId: claimed()
+  };
+  busy(true);
+  var wasEdit = !!f.id, pending = f.pendingReceipt, pname = f.pendingName;
+  rpc('apiSaveExpense', p).then(function(r){
+    if (pending) return rpc('apiUploadReceipt', r.expenseId, pending, pname || 'receipt.jpg').then(function(){ return null; });
+    return r.bundle || null;
+  }).then(function(bundle){
+    busy(false);
+    toast(wasEdit ? '已更新' : '已儲存');
+    S.form = null; S.editId = null;
+    refreshBoot().catch(function(){});   // 首頁摘要在背景更新，不必等
+    var ready = bundle
+      ? Promise.resolve().then(function(){ cacheSet('trip:' + S.tripId, bundle); S.b = bundle; })
+      : refresh();                          // 有上傳收據才需要再抓一次
+    return ready.then(function(){ go(wasEdit ? 'list' : 'add'); });
+  }).catch(fail);
+}
+</script>
+<script>
+// ============ 明細 ============
+function myShare(e){
+  var id = meId();
+  if (!id) return null;
+  var s = e.splits.filter(function(x){ return x.memberId === id; })[0];
+  return s ? s.shareMinor : null;
+}
+function mineOf(e){ var s = myShare(e); return s === null ? 0 : s; }
+function sumAll(rows){ return rows.reduce(function(s,e){ return s + e.amountBaseMinor; }, 0); }
+function sumMine(rows){ return rows.reduce(function(s,e){ return s + mineOf(e); }, 0); }
+/** 大字「我的花費」、小字「全部」；認不出我是誰時只顯示全部 */
+function mineAll(mine, all, bigStyle){
+  var st = bigStyle ? ' style="'+bigStyle+'"' : '';
+  if (!meId()) return '<span class="num"'+st+'>'+fmt(all,'TWD')+'</span>';
+  return '<span class="num"'+st+'>'+fmt(mine,'TWD')+'</span>' +
+         '<span class="small muted num" style="margin-left:6px;font-weight:400">全部 '+fmt(all,'TWD')+'</span>';
+}
+
+function renderList(v){
+  var f = S.filter;
+  var rows = S.b.expenses.filter(function(e){
+    if (f.cat && (e.category || '未分類') !== f.cat) return false;
+    if (f.payer && e.payerMemberId !== f.payer) return false;
+    if (f.q && (e.item + ' ' + e.note).toLowerCase().indexOf(f.q.toLowerCase()) < 0) return false;
+    return true;
+  });
+
+  var h = '<div class="card"><input id="q" placeholder="搜尋項目或備註" value="'+esc(f.q)+'">';
+  h += '<div class="chips" style="margin-top:10px">' +
+    '<div class="chip sm'+(!f.cat?' on':'')+'" data-k="cat" data-v="">全部分類</div>' +
+    catNames().concat(['未分類']).map(function(c){
+      return '<div class="chip sm'+(f.cat===c?' on':'')+'" data-k="cat" data-v="'+esc(c)+'">'+esc(c)+'</div>'; }).join('') +
+    '</div>';
+  h += '<div class="chips" style="margin-top:6px">' +
+    '<div class="chip sm'+(!f.payer?' on':'')+'" data-k="payer" data-v="">全部付款人</div>' +
+    S.b.members.map(function(m){
+      return '<div class="chip sm'+(f.payer===m.id?' on':'')+'" data-k="payer" data-v="'+esc(m.id)+'">'+esc(m.name)+'</div>'; }).join('') +
+    '</div></div>';
+
+  if (!rows.length) {
+    h += '<div class="card"><div class="empty">' +
+         (S.b.expenses.length ? '沒有符合條件的紀錄' : '還沒有任何帳目，去「記帳」新增第一筆吧') + '</div></div>';
+  } else {
+    var total = sumAll(rows), totalMine = sumMine(rows);
+    h += '<div class="card"><div class="spread"><span class="muted small">共 '+rows.length+' 筆</span>' +
+         '<span>'+mineAll(totalMine, total, 'font-weight:700')+'</span></div></div>';
+
+    var pre = rows.filter(function(e){ return e.prepaid; });
+    var during = rows.filter(function(e){ return !e.prepaid; });
+
+    h += '<div class="card">';
+    if (pre.length) {
+      h += '<div class="daygroup"><div class="d spread"><span>🧳 行前預付</span>' +
+           '<span>'+mineAll(sumMine(pre), sumAll(pre))+'</span></div>' +
+           pre.map(itemRow).join('') + '</div>';
+    }
+    var byDay = {}, order = [];
+    during.forEach(function(e){ if (!byDay[e.date]) { byDay[e.date] = []; order.push(e.date); } byDay[e.date].push(e); });
+    order.forEach(function(d){
+      var dayTotal = sumAll(byDay[d]), dayMine = sumMine(byDay[d]);
+      h += '<div class="daygroup"><div class="d spread"><span>'+esc(d)+'</span>' +
+           '<span>'+mineAll(dayMine, dayTotal)+'</span></div>' +
+           byDay[d].map(itemRow).join('') + '</div>';
+    });
+    h += '</div>';
+  }
+  v.innerHTML = h;
+
+  $('#q').addEventListener('input', function(){
+    S.filter.q = this.value;
+    var p = this.selectionStart;
+    renderList(v);
+    var q = $('#q'); q.focus(); q.setSelectionRange(p, p);
+  });
+  $$('.chip[data-k]').forEach(function(c){
+    c.onclick = function(){ S.filter[c.getAttribute('data-k')] = c.getAttribute('data-v'); renderList(v); };
+  });
+  $$('.item').forEach(function(it){ it.onclick = function(){ openExpense(it.getAttribute('data-id')); }; });
+}
+
+function itemRow(e){
+  var ms = myShare(e);
+  return '<div class="item" data-id="'+esc(e.id)+'">' +
+    '<div class="spread"><div class="row" style="min-width:0">' +
+      (e.receiptUrl ? '<img class="thumb sm" src="'+esc(e.receiptUrl)+'" alt="">' : '') +
+      '<div class="t" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+esc(e.item)+'</div></div>' +
+    '<div class="num" style="font-weight:650;flex:0 0 auto">'+fmt(e.amountMinor, e.currency)+
+      ' <span class="small muted">'+esc(e.currency)+'</span></div></div>' +
+    '<div class="spread small muted" style="margin-top:2px"><div>' +
+      (e.prepaid ? '<span class="badge pre">行前</span> ' : '') +
+      (e.category ? '<span class="badge">'+esc(e.category)+'</span> ' : '') +
+      esc(nameOf(e.payerMemberId)) + ' 付' +
+    '</div><div class="num">' +
+      (ms === null ? '<span class="muted">我沒分攤</span>' : '我 ' + fmt(ms,'TWD')) +
+      (e.currency !== 'TWD' ? '　('+fmt(e.amountBaseMinor,'TWD')+' TWD)' : '') +
+    '</div></div>' +
+    (e.note ? '<div class="small muted">'+esc(e.note)+'</div>' : '') +
+    '</div>';
+}
+
+function openExpense(id){
+  var e = S.b.expenses.filter(function(x){ return x.id === id; })[0];
+  if (!e) return;
+  var lines = e.splits.map(function(s){
+    return '<div class="spread small"><span>'+esc(nameOf(s.memberId))+'</span><span class="num">'+fmt(s.shareMinor,'TWD')+' TWD</span></div>';
+  }).join('');
+  sheet('<h3>'+esc(e.item)+'</h3>' +
+    '<div class="small muted">'+esc(e.date)+'　'+esc(nameOf(e.payerMemberId))+' 付　'+esc(e.category||'未分類')+
+      (e.prepaid ? '　<span class="badge pre">行前預付</span>' : '') + '</div>' +
+    '<div class="sep"></div>' +
+    '<div class="spread"><span>金額</span><span class="num">'+fmt(e.amountMinor,e.currency)+' '+esc(e.currency)+'</span></div>' +
+    (e.currency !== 'TWD'
+      ? '<div class="spread small muted"><span>匯率 '+esc(e.rateUsed)+'（記帳當下）</span><span class="num">'+fmt(e.amountBaseMinor,'TWD')+' TWD</span></div>'
+      : '') +
+    (e.receiptUrl ? '<div class="sep"></div><img class="thumb" src="'+esc(e.receiptUrl)+'" alt="收據">' : '') +
+    (e.note ? '<div class="sep"></div><div class="small">'+esc(e.note)+'</div>' : '') +
+    '<div class="sep"></div><div class="muted small" style="margin-bottom:6px">分攤明細</div>' + lines +
+    '<div style="height:16px"></div>' +
+    '<div class="grid2"><button id="sEdit">✏️ 修改</button><button class="danger" id="sDel">🗑️ 刪除</button></div>',
+    function(close){
+      $('#sEdit').onclick = function(){ close(); editExpense(id); };
+      $('#sDel').onclick = function(){
+        confirmSheet('確定刪除「'+e.item+'」？', '刪除後可以在「設定 → 已刪除的紀錄」還原。', function(){
+          rpc('apiDeleteExpense', id).then(function(){
+            close(); toast('已刪除'); return refreshBoot().then(refresh);
+          }).catch(fail);
+        });
+      };
+    });
+}
+
+// ============ 圓餅圖 ============
+function donutSvg(items, size, thickness){
+  var total = items.reduce(function(s,i){ return s + i.value; }, 0);
+  if (total <= 0) return '';
+  var cx = size/2, cy = size/2, R = size/2 - 2, r = R - thickness;
+  var a0 = -Math.PI/2;
+  var paths = items.map(function(it){
+    var frac = it.value / total;
+    var a1 = a0 + frac * Math.PI * 2;
+    var big = frac > 0.5 ? 1 : 0;
+    var d;
+    if (frac >= 0.9999) {
+      d = 'M '+cx+' '+(cy-R)+' A '+R+' '+R+' 0 1 1 '+(cx-0.01)+' '+(cy-R)+
+          ' L '+(cx-0.01)+' '+(cy-r)+' A '+r+' '+r+' 0 1 0 '+cx+' '+(cy-r)+' Z';
+    } else {
+      var x0=cx+R*Math.cos(a0), y0=cy+R*Math.sin(a0);
+      var x1=cx+R*Math.cos(a1), y1=cy+R*Math.sin(a1);
+      var x2=cx+r*Math.cos(a1), y2=cy+r*Math.sin(a1);
+      var x3=cx+r*Math.cos(a0), y3=cy+r*Math.sin(a0);
+      d = 'M '+x0+' '+y0+' A '+R+' '+R+' 0 '+big+' 1 '+x1+' '+y1+
+          ' L '+x2+' '+y2+' A '+r+' '+r+' 0 '+big+' 0 '+x3+' '+y3+' Z';
+    }
+    a0 = a1;
+    return '<path d="'+d+'" fill="'+it.color+'"><title>'+esc(it.label)+' '+
+           (frac*100).toFixed(1)+'%</title></path>';
+  }).join('');
+
+  return '<svg class="pie" width="'+size+'" height="'+size+'" viewBox="0 0 '+size+' '+size+'" role="img" aria-label="花費分類圓餅圖">' +
+    paths +
+    '<text x="'+cx+'" y="'+(cy-4)+'" text-anchor="middle" fill="var(--muted)" font-size="11">總花費</text>' +
+    '<text x="'+cx+'" y="'+(cy+16)+'" text-anchor="middle" fill="var(--ink)" font-size="17" font-weight="700">' +
+      fmt(total,'TWD') + '</text></svg>';
+}
+
+// ============ 統計 ============
+function renderStats(v){
+  var exps = S.b.expenses;
+  if (!exps.length) { v.innerHTML = '<div class="card"><div class="empty">還沒有資料</div></div>'; return; }
+  var hasMe = !!meId();
+  // 認得「我」就以我的分攤為主；認不出來才退回整筆總額
+  var val = hasMe ? mineOf : function(e){ return e.amountBaseMinor; };
+
+  var during = exps.filter(function(e){ return !e.prepaid; });
+  var prepaid = exps.filter(function(e){ return e.prepaid; });
+  var total = sumAll(exps), main = hasMe ? sumMine(exps) : total;
+  var preTotal = sumAll(prepaid), preMine = sumMine(prepaid);
+
+  var byCat = {}, byCatAll = {}, byCurr = {}, byDay = {}, byDayAll = {};
+  exps.forEach(function(e){
+    var c = e.category || '未分類';
+    byCat[c] = (byCat[c] || 0) + val(e);
+    byCatAll[c] = (byCatAll[c] || 0) + e.amountBaseMinor;
+    if (e.currency !== 'TWD') byCurr[e.currency] = (byCurr[e.currency] || 0) + e.amountMinor;
+  });
+  during.forEach(function(e){
+    byDay[e.date] = (byDay[e.date] || 0) + val(e);
+    byDayAll[e.date] = (byDayAll[e.date] || 0) + e.amountBaseMinor;
+  });
+
+  var budgets = {};
+  S.b.budgets.forEach(function(b){ budgets[b.category] = b.amountBaseMinor; });
+  var days = Object.keys(byDay).sort();
+  var duringMain = during.reduce(function(s,e){ return s + val(e); }, 0);
+
+  var h = '<div class="card"><h2>' + (hasMe ? '我的總花費' : '這趟總花費') + '</h2>' +
+    '<div class="big num">'+fmt(main,'TWD')+' <span class="small muted">TWD</span></div>' +
+    (hasMe ? '<div class="small muted num">全部 '+fmt(total,'TWD')+' TWD</div>' : '') +
+    '<div class="small muted" style="margin-top:4px">' + exps.length + ' 筆　' +
+    (days.length ? days.length + ' 天　旅程中平均每天 ' + fmt(Math.round(duringMain / days.length), 'TWD') : '') +
+    '</div>' +
+    (preTotal ? '<div class="sep"></div><div class="spread small">' +
+      '<span class="muted">其中行前預付（機票／訂金）</span>' +
+      '<span>'+mineAll(preMine, preTotal)+'</span></div>' : '') +
+    '</div>';
+
+  var cats = Object.keys(byCatAll).sort(function(a,b){ return (byCat[b] - byCat[a]) || (byCatAll[b] - byCatAll[a]); });
+  var positive = cats.filter(function(c){ return byCat[c] > 0; });
+  var posSum = positive.reduce(function(s,c){ return s + byCat[c]; }, 0);
+  h += '<div class="card"><h2>分類分布' + (hasMe ? '　<span class="small muted">（我的分攤）</span>' : '') + '</h2>';
+  if (positive.length) {
+    var items = positive.map(function(c, i){
+      return { label: c, value: byCat[c], color: 'var(--cat' + (i % 8 + 1) + ')' };
+    });
+    h += donutSvg(items, 230, 46);
+    h += '<div class="legend">' + items.map(function(it){
+      var pct = posSum ? it.value / posSum : 0;
+      return '<div class="row"><span class="dot" style="background:'+it.color+'"></span>' +
+             '<span style="flex:1">'+esc(it.label)+'</span>' +
+             '<span class="num small muted">'+fmt(it.value,'TWD')+'　'+(pct*100).toFixed(1)+'%</span></div>';
+    }).join('') + '</div>';
+  }
+  h += '<div class="sep"></div>';
+  cats.forEach(function(c){
+    var pct = main ? byCat[c] / main : 0;
+    var bud = budgets[c];
+    var over = bud !== undefined && byCat[c] > bud;
+    h += '<div style="margin:10px 0">' +
+      '<div class="spread small"><span>'+esc(c)+'</span>' +
+      '<span><span class="num">'+fmt(byCat[c],'TWD')+'　'+(pct*100).toFixed(1)+'%</span>' +
+        (hasMe ? '<span class="muted num" style="margin-left:6px">全部 '+fmt(byCatAll[c],'TWD')+'</span>' : '') +
+      '</span></div>' +
+      '<div class="bar'+(over?' over':'')+'" style="margin-top:4px"><i style="width:'+
+        Math.max(0, Math.min(100, pct*100)).toFixed(1)+'%"></i></div>' +
+      (bud !== undefined
+        ? '<div class="small '+(over?'neg':'muted')+'" style="margin-top:3px">預算 '+fmt(bud,'TWD')+
+          '，'+(over ? '超支 '+fmt(byCat[c]-bud,'TWD') : '還剩 '+fmt(bud-byCat[c],'TWD'))+'</div>'
+        : '') +
+      '</div>';
+  });
+  h += '</div>';
+
+  if (Object.keys(byCurr).length) {
+    h += '<div class="card"><h2>現金支出（原幣別）</h2>';
+    Object.keys(byCurr).forEach(function(c){
+      h += '<div class="spread" style="margin:6px 0"><span>'+esc(c)+'</span><span class="num">'+fmt(byCurr[c], c)+'</span></div>';
+    });
+    h += '</div>';
+  }
+
+  if (days.length) {
+    var max = Math.max.apply(null, days.map(function(d){ return Math.abs(byDay[d]); }));
+    h += '<div class="card"><h2>每日花費　<span class="small muted">（' + (hasMe ? '我的分攤，' : '') + '不含行前預付）</span></h2>';
+    days.forEach(function(d){
+      h += '<div style="margin:8px 0"><div class="spread small"><span>'+esc(d)+'</span>' +
+           '<span>'+mineAll(byDay[d], byDayAll[d])+'</span></div>' +
+           '<div class="bar" style="margin-top:3px"><i style="width:'+
+           (max ? Math.abs(byDay[d])/max*100 : 0).toFixed(1)+'%"></i></div></div>';
+    });
+    h += '</div>';
+  }
+  v.innerHTML = h;
+}
+</script>
+<script>
+// ============ 結算 ============
+function renderSettle(v){
+  var me = meId();
+  var h = '';
+  if (me) {
+    var mine = S.b.balances.filter(function(b){ return b.memberId === me; })[0];
+    var iOwe = S.b.transfers.filter(function(t){ return t.fromMemberId === me; });
+    var toMe = S.b.transfers.filter(function(t){ return t.toMemberId === me; });
+    h += '<div class="card"><h2>我的狀況</h2>';
+    if (mine) {
+      h += '<div class="spread"><span class="muted">我墊付</span><span class="num">'+fmt(mine.paidMinor,'TWD')+'</span></div>' +
+           '<div class="spread"><span class="muted">我應付</span><span class="num">'+fmt(mine.owedMinor,'TWD')+'</span></div>' +
+           (mine.settledMinor ? '<div class="spread"><span class="muted">已還款</span><span class="num">'+fmt(mine.settledMinor,'TWD')+'</span></div>' : '') +
+           '<div class="sep"></div>' +
+           '<div class="spread"><span style="font-weight:650">'+(mine.netMinor>=0?'我該收回':'我要付出')+'</span>' +
+           '<span class="num '+(mine.netMinor>=0?'pos':'neg')+'" style="font-size:24px;font-weight:700">'+fmt(Math.abs(mine.netMinor),'TWD')+'</span></div>';
+    }
+    if (iOwe.length || toMe.length) {
+      h += '<div class="sep"></div>';
+      iOwe.forEach(function(t){ h += '<div class="spread"><span>➡️ 我要付給 <b>'+esc(t.toName)+'</b></span><span class="num neg">'+fmt(t.amountMinor,'TWD')+'</span></div>'; });
+      toMe.forEach(function(t){ h += '<div class="spread"><span>⬅️ <b>'+esc(t.fromName)+'</b> 要付給我</span><span class="num pos">'+fmt(t.amountMinor,'TWD')+'</span></div>'; });
+    }
+    h += '</div>';
+  }
+
+  h += '<div class="card"><h2>全員收支</h2>';
+  S.b.balances.forEach(function(b){
+    h += '<div class="spread" style="margin:8px 0"><div><div style="font-weight:650">'+esc(b.name)+'</div>' +
+         '<div class="small muted">墊付 '+fmt(b.paidMinor,'TWD')+'　應付 '+fmt(b.owedMinor,'TWD')+'</div></div>' +
+         '<div class="num '+(b.netMinor>0?'pos':(b.netMinor<0?'neg':'muted'))+'" style="font-weight:700">'+
+         (b.netMinor>0?'+':'')+fmt(b.netMinor,'TWD')+'</div></div>';
+  });
+  h += '</div>';
+
+  h += '<div class="card"><h2>結算建議</h2>';
+  if (!S.b.transfers.length) {
+    h += '<div class="empty">已經全部結清 🎉</div>';
+  } else {
+    S.b.transfers.forEach(function(t, i){
+      h += '<div class="spread" style="margin:10px 0"><div><b>'+esc(t.fromName)+'</b> → <b>'+esc(t.toName)+'</b></div>' +
+           '<div class="row"><span class="num" style="font-weight:700">'+fmt(t.amountMinor,'TWD')+'</span>' +
+           '<button class="chip sm markPaid" data-i="'+i+'">已還</button></div></div>';
+    });
+  }
+  h += '<div style="height:10px"></div>' +
+       '<div class="grid2"><button id="shareBtn">📤 分享結算結果</button>' +
+       '<button id="addSettle" class="ghost">＋ 記一筆還款</button></div></div>';
+
+  h += '<div class="card"><h2>匯出</h2>' +
+    '<p class="small muted" style="margin:0 0 10px">Excel 四張表：帳務明細、分類統計（含圓餅圖）、每人分攤、結算建議。</p>' +
+    '<button class="primary" id="exportBtn">📊 匯出 Excel</button>' +
+    '<div id="exportOut" style="margin-top:10px"></div></div>';
+
+  if (S.b.settlements.length) {
+    h += '<div class="card"><h2>已還款紀錄</h2>';
+    S.b.settlements.forEach(function(s){
+      h += '<div class="spread" style="margin:8px 0"><div><div>'+esc(nameOf(s.fromMemberId))+' → '+esc(nameOf(s.toMemberId))+'</div>' +
+           '<div class="small muted">'+esc(s.date)+(s.note?'　'+esc(s.note):'')+'</div></div>' +
+           '<div class="row"><span class="num">'+fmt(s.amountMinor,'TWD')+'</span>' +
+           '<button class="chip sm delSettle" data-id="'+esc(s.id)+'">刪除</button></div></div>';
+    });
+    h += '</div>';
+  }
+  v.innerHTML = h;
+
+  $$('.markPaid').forEach(function(btn){
+    btn.onclick = function(){
+      var t = S.b.transfers[Number(btn.getAttribute('data-i'))];
+      settleSheet(t.fromMemberId, t.toMemberId, String(t.amountMinor));
+    };
+  });
+  $('#exportBtn').onclick = function(){
+    var out = $('#exportOut');
+    out.innerHTML = '<span class="muted small">產生中，約需 10–20 秒…</span>';
+    busy(true);
+    rpc('apiExportXlsx', S.tripId, claimed()).then(function(r){
+      busy(false);
+      out.innerHTML = '<a href="'+r.downloadUrl+'" target="_blank" rel="noopener">⬇️ 下載 '+esc(r.fileName)+'</a>' +
+                      '<div class="small muted" style="margin-top:6px"><a href="'+r.viewUrl+'" target="_blank" rel="noopener">或直接在 Google 試算表開啟</a></div>';
+    }).catch(function(e){ out.innerHTML = ''; fail(e); });
+  };
+  $('#addSettle').onclick = function(){ settleSheet(meId() || S.b.members[0].id, '', ''); };
+  $('#shareBtn').onclick = shareResult;
+  $$('.delSettle').forEach(function(b){
+    b.onclick = function(){
+      confirmSheet('刪除這筆還款紀錄？', '刪除後結算建議會恢復。', function(){
+        rpc('apiDeleteSettlement', b.getAttribute('data-id')).then(function(){ toast('已刪除'); return refresh(); }).catch(fail);
+      });
+    };
+  });
+}
+
+function shareResult(){
+  rpc('apiShareText', S.tripId, claimed()).then(function(r){
+    var lineUrl = 'https://line.me/R/msg/text/?' + encodeURIComponent(r.text);
+    sheet('<h3>分享結算結果</h3>' +
+      '<textarea id="shTxt" style="min-height:220px;font-size:13px">'+esc(r.text)+'</textarea>' +
+      '<div class="grid2" style="margin-top:12px">' +
+      '<button id="shCopy">📋 複製文字</button>' +
+      '<a href="'+lineUrl+'" target="_blank" rel="noopener" style="text-decoration:none">' +
+      '<button class="primary" style="width:100%">用 LINE 傳送</button></a></div>',
+      function(close){
+        $('#shCopy').onclick = function(){
+          var ta = $('#shTxt');
+          ta.select(); ta.setSelectionRange(0, 99999);
+          var done = false;
+          try { done = document.execCommand('copy'); } catch(e){}
+          if (!done && navigator.clipboard) {
+            navigator.clipboard.writeText(ta.value).then(function(){ toast('已複製'); });
+          } else { toast(done ? '已複製' : '請長按選取後複製'); }
+        };
+      });
+  }).catch(fail);
+}
+
+function settleSheet(fromId, toId, amount){
+  var opts = function(sel){ return S.b.members.map(function(m){
+    return '<option value="'+esc(m.id)+'"'+(m.id===sel?' selected':'')+'>'+esc(m.name)+'</option>'; }).join(''); };
+  sheet('<h3>記一筆還款</h3>' +
+    '<div class="grid2"><div><label>誰付</label><select id="sf">'+opts(fromId)+'</select></div>' +
+    '<div><label>付給誰</label><select id="st"><option value="">請選擇</option>'+opts(toId)+'</select></div></div>' +
+    '<label>金額 (TWD)</label><input id="sa" inputmode="decimal" value="'+esc(amount)+'">' +
+    '<label>日期</label><input id="sd" type="date" value="'+todayStr()+'">' +
+    '<label>備註</label><input id="sn" placeholder="選填，例如 LINE Pay">' +
+    '<div style="height:14px"></div><button class="primary" id="sok">確認</button>',
+    function(close){
+      $('#sok').onclick = function(){
+        rpc('apiAddSettlement', {
+          tripId: S.tripId, fromMemberId: $('#sf').value, toMemberId: $('#st').value,
+          amount: $('#sa').value, date: $('#sd').value, note: $('#sn').value
+        }).then(function(){ close(); toast('已記錄'); return refresh(); }).catch(fail);
+      };
+    });
+}
+
+// ============ 設定 ============
+function renderSettings(v){
+  var t = S.b.trip;
+  var h = '';
+
+  h += '<div class="card"><h2>旅程</h2>' +
+    '<label>名稱</label><input id="t_name" value="'+esc(t.name)+'">' +
+    '<div class="grid2"><div><label>開始日期</label><input type="date" id="t_start" value="'+esc(t.startDate)+'"></div>' +
+    '<div><label>結束日期</label><input type="date" id="t_end" value="'+esc(t.endDate)+'"></div></div>' +
+    '<div style="height:12px"></div><button class="primary" id="saveTrip">儲存旅程設定</button></div>';
+
+  h += '<div class="card"><h2>外幣與匯率</h2>' +
+    '<p class="small muted" style="margin:0 0 8px">一趟旅程可以設定多種外幣（例如日本＋韓國）。改匯率只影響之後新增的帳，已經記過的會保留當時的匯率。</p>';
+  S.b.currencies.forEach(function(c){
+    h += '<div class="row" style="margin:8px 0"><div style="width:64px;font-weight:650">'+esc(c.code)+'</div>' +
+         '<input class="cr" data-code="'+esc(c.code)+'" inputmode="decimal" value="'+esc(c.rate)+'">' +
+         '<span class="small muted" style="white-space:nowrap">= ? TWD</span></div>';
+  });
+  h += '<div class="row" style="margin-top:10px"><input id="nc_code" placeholder="如 JPY" style="width:100px">' +
+       '<input id="nc_rate" inputmode="decimal" placeholder="匯率"><button id="addCurr">新增</button></div>' +
+       '<div style="height:12px"></div><button class="primary" id="saveCurr">儲存匯率</button></div>';
+
+  h += '<div class="card"><h2>分類</h2>' +
+    '<p class="small muted" style="margin:0 0 8px">改名會一併更新已經記過的帳；刪除則不會動到舊帳。</p>';
+  (S.b.categories || []).forEach(function(c){
+    h += '<div class="row" style="margin:7px 0">' +
+         '<input class="cat" data-id="'+esc(c.id)+'" data-old="'+esc(c.name)+'" value="'+esc(c.name)+'" maxlength="12">' +
+         '<button class="chip sm delCat" data-id="'+esc(c.id)+'" data-name="'+esc(c.name)+'">刪除</button></div>';
+  });
+  h += '<div class="row" style="margin-top:10px"><input id="ncat" placeholder="新分類名稱" maxlength="12">' +
+       '<button id="addCat">新增</button></div>' +
+       '<div style="height:12px"></div><button class="primary" id="saveCats">儲存分類名稱</button></div>';
+
+  h += '<div class="card"><h2>成員</h2>' +
+    '<p class="small muted" style="margin:0 0 8px">填上 Google 信箱後，那個人用自己的帳號開這個網頁就會自動被認出來。改名不會影響任何歷史帳目。</p>';
+  S.b.members.forEach(function(m){
+    h += '<div style="margin:10px 0;padding-bottom:10px;border-bottom:1px solid var(--line)">' +
+         '<div class="row"><input class="mn" data-id="'+esc(m.id)+'" value="'+esc(m.name)+'" style="flex:1">' +
+         '<button class="chip sm rmMember" data-id="'+esc(m.id)+'">移除</button></div>' +
+         '<input class="me_" data-id="'+esc(m.id)+'" value="'+esc(m.email)+'" placeholder="Google 信箱（選填）" style="margin-top:6px">' +
+         (m.active ? '' : '<div class="small muted" style="margin-top:4px">已退出（保留歷史帳目）</div>') +
+         '</div>';
+  });
+  h += '<div class="row" style="margin-top:10px"><input id="nm_name" placeholder="新成員名字"><button id="addMember">加入</button></div>' +
+       '<div style="height:12px"></div><button class="primary" id="saveMembers">儲存成員</button></div>';
+
+  h += '<div class="card"><h2>分類預算</h2>';
+  var budgets = {};
+  S.b.budgets.forEach(function(b){ budgets[b.category] = b.amountBaseMinor; });
+  catNames().forEach(function(c){
+    h += '<div class="row" style="margin:7px 0"><div style="flex:1">'+esc(c)+'</div>' +
+         '<input class="bg_" data-c="'+esc(c)+'" inputmode="numeric" style="width:130px" placeholder="不限" value="'+
+         (budgets[c] !== undefined ? budgets[c] : '')+'"><span class="small muted">TWD</span></div>';
+  });
+  h += '<div style="height:12px"></div><button class="primary" id="saveBudget">儲存預算</button></div>';
+
+  h += '<div class="card"><h2>其他</h2>' +
+    '<button class="ghost" id="showDeleted" style="width:100%;margin-bottom:8px">🗂 已刪除的紀錄</button>' +
+    '<button class="ghost" id="resetMe" style="width:100%;margin-bottom:8px">👤 我是誰（目前：'+esc(meId()?nameOf(meId()):'未設定')+'）</button>' +
+    '<button class="danger" id="delTrip" style="width:100%">刪除這趟旅程</button></div>';
+
+  v.innerHTML = h;
+
+  $('#saveTrip').onclick = function(){
+    rpc('apiUpdateTrip', S.tripId, { name: $('#t_name').value, startDate: $('#t_start').value, endDate: $('#t_end').value })
+      .then(function(){ toast('已儲存'); return refreshBoot(); })
+      .then(refresh).catch(fail);
+  };
+
+  $('#addCurr').onclick = function(){
+    var code = $('#nc_code').value.trim().toUpperCase(), rate = $('#nc_rate').value;
+    if (!code || !(Number(rate) > 0)) return toast('請填幣別與大於 0 的匯率', true);
+    rpc('apiUpdateTrip', S.tripId, { currencies: [{ code: code, rate: Number(rate) }] })
+      .then(function(){ toast('已新增'); return refresh(); }).catch(fail);
+  };
+  $('#saveCurr').onclick = function(){
+    var list = $$('.cr').map(function(i){ return { code: i.getAttribute('data-code'), rate: Number(i.value) }; });
+    rpc('apiUpdateTrip', S.tripId, { currencies: list })
+      .then(function(){ toast('已儲存'); return refresh(); }).catch(fail);
+  };
+
+  $('#addCat').onclick = function(){
+    rpc('apiAddCategory', S.tripId, $('#ncat').value.trim())
+      .then(function(){ toast('已新增'); return refresh(); }).catch(fail);
+  };
+  $('#saveCats').onclick = function(){
+    var jobs = $$('.cat').filter(function(i){ return i.value.trim() !== i.getAttribute('data-old'); })
+      .map(function(i){ return rpc('apiRenameCategory', S.tripId, i.getAttribute('data-id'), i.value.trim()); });
+    if (!jobs.length) return toast('沒有變更');
+    Promise.all(jobs).then(function(){ toast('已儲存'); return refresh(); }).catch(fail);
+  };
+  $$('.delCat').forEach(function(b){
+    b.onclick = function(){
+      confirmSheet('刪除分類「'+b.getAttribute('data-name')+'」？', '已經記過的帳會保留原本的分類文字，不受影響。', function(){
+        rpc('apiDeleteCategory', S.tripId, b.getAttribute('data-id')).then(function(r){
+          toast(r.stillUsedBy ? '已刪除（仍有 '+r.stillUsedBy+' 筆舊帳使用這個分類）' : '已刪除');
+          return refresh();
+        }).catch(fail);
+      });
+    };
+  });
+
+  $('#addMember').onclick = function(){
+    var n = $('#nm_name').value.trim();
+    if (!n) return toast('請填名字', true);
+    rpc('apiAddMember', S.tripId, n, '').then(function(){ toast('已加入'); return refresh(); }).catch(fail);
+  };
+  $('#saveMembers').onclick = function(){
+    var jobs = $$('.mn').map(function(i){
+      var id = i.getAttribute('data-id');
+      var em = $$('.me_').filter(function(x){ return x.getAttribute('data-id') === id; })[0];
+      return rpc('apiUpdateMember', id, { name: i.value, email: em ? em.value : '' });
+    });
+    Promise.all(jobs).then(function(){ toast('已儲存'); return refreshBoot(); }).then(refresh).catch(fail);
+  };
+  $$('.rmMember').forEach(function(b){
+    b.onclick = function(){
+      var id = b.getAttribute('data-id');
+      confirmSheet('移除「'+nameOf(id)+'」？', '如果這個人身上還有帳目，會改成標記「已退出」並保留所有歷史紀錄。', function(){
+        rpc('apiRemoveMember', id).then(function(r){
+          toast(r.softDeleted ? '已標記為退出（歷史帳目保留）' : '已移除');
+          return refreshBoot();
+        }).then(refresh).catch(fail);
+      });
+    };
+  });
+
+  $('#saveBudget').onclick = function(){
+    var jobs = $$('.bg_').filter(function(i){ return String(i.value).trim() !== ''; })
+      .map(function(i){ return rpc('apiSetBudget', S.tripId, i.getAttribute('data-c'), i.value); });
+    if (!jobs.length) return toast('沒有要儲存的預算');
+    Promise.all(jobs).then(function(){ toast('已儲存'); return refresh(); }).catch(fail);
+  };
+
+  $('#showDeleted').onclick = function(){
+    rpc('apiListDeleted', S.tripId).then(function(rows){
+      if (!rows.length) return toast('沒有已刪除的紀錄');
+      sheet('<h3>已刪除的紀錄</h3>' + rows.map(function(r){
+        return '<div class="spread" style="margin:10px 0"><div><div>'+esc(r.item)+'</div>' +
+               '<div class="small muted">'+esc(r.date)+'　'+fmt(r.amountBaseMinor,'TWD')+' TWD</div></div>' +
+               '<button class="chip sm restore" data-id="'+esc(r.id)+'">還原</button></div>'; }).join(''),
+        function(close){
+          $$('.restore').forEach(function(b){
+            b.onclick = function(){
+              rpc('apiRestoreExpense', b.getAttribute('data-id'))
+                .then(function(){ close(); toast('已還原'); return refreshBoot(); })
+                .then(refresh).catch(fail);
+            };
+          });
+        });
+    }).catch(fail);
+  };
+
+  $('#resetMe').onclick = pickMe;
+  $('#delTrip').onclick = function(){
+    confirmSheet('刪除「'+t.name+'」？', '這趟旅程的所有帳目都會一起隱藏。資料仍留在試算表裡，可以手動還原。', function(){
+      rpc('apiDeleteTrip', S.tripId).then(function(){
+        toast('已刪除'); cacheDel('trip:' + S.tripId); S.tripId = null; S.b = null; ls('tripId','');
+        return refreshBoot();
+      }).then(function(){ S.showCreate = !S.boot.trips.length; go('home'); }).catch(fail);
+    });
+  };
+}
+
+// ============ 共用彈出層 ============
+function sheet(html, after){
+  var d = document.createElement('div');
+  d.className = 'overlay';
+  d.innerHTML = '<div class="sheet">' + html + '</div>';
+  d.onclick = function(e){ if (e.target === d) d.remove(); };
+  document.body.appendChild(d);
+  if (after) after(function(){ d.remove(); });
+  return d;
+}
+function confirmSheet(title, desc, onYes){
+  return sheet('<h3>'+esc(title)+'</h3><p class="muted small">'+esc(desc)+'</p>' +
+    '<div class="grid2" style="margin-top:14px"><button id="cNo">取消</button>' +
+    '<button class="danger" id="cYes">確定</button></div>',
+    function(close){
+      $('#cNo').onclick = close;
+      $('#cYes').onclick = function(){ close(); onYes(); };
+    });
+}
+
+document.addEventListener('DOMContentLoaded', function(){
+  $$('nav button').forEach(function(b){ b.onclick = function(){ go(b.getAttribute('data-tab')); }; });
+  // 金額欄是唯讀的，點一下開自製計算機（不跳系統鍵盤）
+  document.addEventListener('click', function(e){ if (e.target && e.target.id === 'f_amount') openCalc(); });
+  boot();
+});
+</script>
