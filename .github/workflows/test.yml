@@ -16,4 +16,4 @@ jobs:
       - name: 組裝 Worker 與前端
         run: node tools/build.mjs
       - name: Worker＋D1＋AI agent 測試（node:test，模型用假的）
-        run: node --test tests/node/
+        run: node --test 'tests/node/*.test.js'

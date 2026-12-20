@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "build": "node tools/build.mjs",
-    "test": "./run-tests.sh && node tools/build.mjs && node --test tests/node/",
+    "test": "./run-tests.sh && node tools/build.mjs && node --test 'tests/node/*.test.js'",
     "dev": "wrangler dev",
     "deploy": "wrangler d1 migrations apply travel-ledger-db --remote && wrangler deploy"
   },
