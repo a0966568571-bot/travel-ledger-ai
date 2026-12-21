@@ -20,9 +20,13 @@ function aiMoney(amount, cur){
   return s;
 }
 function aiSplitText(d){
+  if (d.splitMethod === 'SHARES' || d.splitMethod === 'EXACT') return '自訂分攤';
   if (d.splitMethod === 'EQUAL') return d.participants.map(nameOf).join('、') + ' 平分';
   return '全部算 ' + nameOf(d.targetMemberId);
 }
+
+// 這張草稿正在「記帳」頁修改中（還沒存）
+function aiEditing(d){ return !!(S.form && S.form.aiDraft === d); }
 
 function aiDraftCard(d, li, di){
   var h = '<div class="draft ticket' + (d.saved ? ' saved' : '') + '">';
@@ -30,14 +34,17 @@ function aiDraftCard(d, li, di){
   h += '<div class="amt">' + aiMoney(d.amount, d.currency) + '</div>';
   h += '<div class="small muted">' + esc(d.date) + '・' + esc(d.category) + '・' + esc(nameOf(d.payerMemberId)) + ' 付・' + esc(aiSplitText(d)) + '</div>';
   if (d.note) h += '<div class="small" style="margin-top:4px">📝 ' + esc(d.note) + '</div>';
-  (d.warnings || []).forEach(function(w){ h += '<div class="warn small">⚠️ ' + esc(w) + '</div>'; });
-  if (d.saved) h += '<div class="stamp done">已記帳</div>';
+  if (!d.saved) (d.warnings || []).forEach(function(w){ h += '<div class="warn small">⚠️ ' + esc(w) + '</div>'; });
+  if (d.saved) h += '<div class="stamp done">' + (d.edited ? '修改後已記帳' : '已記帳') + '</div>';
+  else if (aiEditing(d)) h += '<div class="warn small">✏️ 修改中，還沒存</div><button class="primary small aiEdit" style="margin-top:8px" data-l="'+li+'" data-d="'+di+'">繼續修改</button>';
   else h += '<div class="row" style="margin-top:8px;gap:8px"><button class="primary small aiSave" data-l="'+li+'" data-d="'+di+'">✓ 存這筆</button>' +
             '<button class="ghost small aiEdit" data-l="'+li+'" data-d="'+di+'">✏️ 修改</button></div>';
   return h + '</div>';
 }
 
 function renderAi(v){
+  // 草稿裡的成員是這趟旅程的，換旅程就清掉，避免存到別趟
+  if (S.ai.tripId !== S.tripId) S.ai = { tripId: S.tripId, log: [], img: null, busy: false };
   var h = '<div class="card note-paper">';
   h += '<h2 style="margin-top:0">✨ AI 記帳助理</h2>';
   h += '<p class="small muted" style="margin-top:-6px">用講的、貼刷卡簡訊、或拍收據，AI 幫你整理成帳；你按「存這筆」才會記進去。</p>';
@@ -49,7 +56,7 @@ function renderAi(v){
        '<button class="primary" id="aiGo" style="flex:1"' + (S.ai.busy ? ' disabled' : '') + '>' + (S.ai.busy ? 'AI 正在看…' : '送出 ✈️') + '</button></div>';
   h += '</div>';
 
-  if (S.ai.busy) h += '<div class="card aiThinking"><span class="plane">✈️</span> AI 正在整理，大約 5–15 秒…</div>';
+  if (S.ai.busy) h += '<div class="card aiThinking"><span class="plane">✈️</span> AI 正在整理，大約 5–15 秒，收據照片可能要 30 秒…</div>';
   for (var li = S.ai.log.length - 1; li >= 0; li--) {
     var e = S.ai.log[li];
     h += '<div class="card aiTurn">';
@@ -58,7 +65,7 @@ function renderAi(v){
     if (e.res) {
       if (e.res.text) h += '<div class="bubble ai">' + esc(e.res.text) + '</div>';
       (e.res.drafts || []).forEach(function(d, di){ h += aiDraftCard(d, li, di); });
-      var tools = (e.res.steps || []).map(function(s){ return esc(s.tool); }).join(' → ') || '沒有呼叫工具';
+      var tools = (e.res.steps || []).map(function(s){ return esc(s.tool) + (s.recheck ? '（自我檢查沒過，重讀）' : ''); }).join(' → ') || '沒有呼叫工具';
       h += '<div class="tiny muted">🛠 ' + tools + '・' + (e.res.ms / 1000).toFixed(1) + ' 秒</div>';
     }
     h += '</div>';
@@ -78,13 +85,13 @@ function renderAi(v){
 function aiSend(){
   var text = $('#ai_text').value.trim();
   if (!text && !S.ai.img) return toast('先輸入內容或拍一張收據', true);
-  var entry = { text: text, img: S.ai.img };
+  var entry = { text: text, img: S.ai.img }, ai = S.ai;
   S.ai.log.push(entry); S.ai.img = null; S.ai.busy = true;
   renderAi($('#view'));
   postJson('/api/ai', { tripId: S.tripId, text: text, image: entry.img, claimedMemberId: claimed() })
     .then(function(r){ entry.res = r; })
     .catch(function(e){ entry.error = e.message; })
-    .then(function(){ S.ai.busy = false; if (S.tab === 'ai') renderAi($('#view')); });
+    .then(function(){ ai.busy = false; if (S.tab === 'ai') renderAi($('#view')); });
 }
 
 function aiPayload(d){
@@ -94,27 +101,48 @@ function aiPayload(d){
     claimedMemberId: claimed() };
 }
 
+// 收據照片只附在這則訊息第一筆存進去的帳
+function aiTakeImg(e){ if (!e.img || e.imgUsed) return null; e.imgUsed = true; return e.img; }
+
 function aiSave(li, di){
   var e = S.ai.log[li], d = e.res.drafts[di];
+  if (d.saved || d.saving || aiEditing(d)) return;
+  d.saving = true;
   busy(true);
   rpc('apiSaveExpense', aiPayload(d)).then(function(r){
-    // 收據照片只附在這則訊息的第一筆
-    if (e.img && !e.imgUsed) { e.imgUsed = true; return rpc('apiUploadReceipt', r.expenseId, e.img, 'receipt.jpg').then(function(){ return refresh(); }); }
+    d.saved = true;                       // 帳已經寫進去了，後面照片失敗也不能再存一次
     S.b = r.bundle; cacheSet('trip:' + S.tripId, r.bundle);
-  }).then(function(){
-    busy(false); d.saved = true; toast('已記帳 ✓');
+    toast('已記帳 ✓');
+    var img = aiTakeImg(e);
+    if (img) return rpc('apiUploadReceipt', r.expenseId, img, 'receipt.jpg').then(refresh)
+      .catch(function(){ toast('帳已存好，但收據照片沒有上傳成功', true); });
+  }).catch(fail).then(function(){
+    d.saving = false; busy(false);
     refreshBoot().catch(function(){});
-    renderAi($('#view'));
-  }).catch(fail);
+    if (S.tab === 'ai') renderAi($('#view'));
+  });
 }
 
 function aiEdit(li, di){
   var e = S.ai.log[li], d = e.res.drafts[di];
-  var f = blankForm();
-  ['date','item','amount','currency','category','note','payerMemberId','splitMethod','targetMemberId'].forEach(function(k){ f[k] = d[k]; });
-  f.participants = d.participants.slice();
-  if (e.img && !e.imgUsed) { f.pendingReceipt = e.img; f.pendingName = 'receipt.jpg'; e.imgUsed = true; }
-  S.form = f; S.editId = null;
+  if (d.saved || d.saving) return;
+  if (!aiEditing(d)) {
+    var f = blankForm();
+    ['date','item','amount','currency','category','note','payerMemberId','splitMethod','targetMemberId'].forEach(function(k){ f[k] = d[k]; });
+    f.participants = d.participants.slice();
+    if (e.img && !e.imgUsed) { f.pendingReceipt = e.img; f.pendingName = 'receipt.jpg'; }
+    f.aiDraft = d; f.aiEntry = e;         // 記住是從哪張草稿來的，存檔時一起標成已記帳
+    S.form = f; S.editId = null;
+  }
   go('add');
+}
+
+// 表單存檔成功後呼叫：把草稿換成實際存進去的內容，並標成已記帳
+function aiDraftSaved(f){
+  var d = f.aiDraft;
+  ['date','item','amount','currency','category','note','payerMemberId','splitMethod','targetMemberId'].forEach(function(k){ d[k] = f[k]; });
+  d.participants = f.participants.slice();
+  d.saved = true; d.edited = true;
+  if (f.pendingReceipt && f.pendingReceipt === f.aiEntry.img) f.aiEntry.imgUsed = true;
 }
 </script>

@@ -19,7 +19,7 @@ export const TOOLS = [
       parameters: {
         type: 'object',
         properties: {
-          item: { type: 'string', description: '品項或店名，簡短中文；收據就用店名＋主要品項' },
+          item: { type: 'string', description: '品項或店名，簡短中文；收據只寫店名（有通用中文名就用中文）' },
           amount: { type: 'number', description: '金額（原幣別，正數）' },
           currency: { type: 'string', description: 'ISO 4217 三碼幣別，例如 TWD、JPY、KRW' },
           payment: { type: 'string', enum: ['cash', 'card'], description: '現金 cash／刷卡 card。刷卡通知簡訊一律 card' },
@@ -29,7 +29,15 @@ export const TOOLS = [
           participants: { type: 'array', items: { type: 'string' }, description: 'equal 時一起平分的所有人名，要包含「我」' },
           for_person: { type: 'string', description: 'one 時這筆算在誰身上' },
           date: { type: 'string', description: 'YYYY-MM-DD；沒講就留空' },
-          note: { type: 'string', description: '備註，例如收據品項的中文翻譯' }
+          items: {
+            type: 'array', description: '只有收據照片才填：逐行照抄看得到的品項，最多 12 項',
+            items: { type: 'object', properties: {
+              original: { type: 'string', description: '收據上印的原文，照抄' },
+              zh: { type: 'string', description: '中文翻譯；看不懂就照抄原文，不要猜' },
+              price: { type: 'number', description: '這一行的金額' }
+            }, required: ['original', 'zh'] }
+          },
+          note: { type: 'string', description: '使用者另外交代的備註' }
         },
         required: ['item', 'amount', 'currency', 'payment', 'category']
       }
@@ -87,7 +95,10 @@ export function systemPrompt(ctx) {
     '- 一句話列了好幾筆，句尾的「誰付的」「怎麼分」適用到每一筆，除非有分開講。',
     '',
     '做事方式：',
-    '- 使用者描述消費、貼刷卡簡訊、或給收據照片 → 呼叫 draft_expense（一筆一次）。收據照片：用「合計」金額，品項翻成中文放在 note。',
+    '- 使用者描述消費、貼刷卡簡訊、或給收據照片 → 呼叫 draft_expense（一筆一次）。',
+    '- 收據照片一律直接產生一筆草稿，不要反問：amount 用「合計」、currency 用收據上印的幣別（¥／円＝JPY）、date 用收據日期。',
+    '  payment 看付款那一行：クレジット、カード、VISA、Apple Pay＝card；現金、お預り、お釣り＝cash。刷卡的收據也照收據幣別填，App 會提醒使用者改成台幣。',
+    '  items 逐行照抄原文再翻譯，沒看清楚的不要編。',
     '- 使用者問帳務問題 → 先呼叫 query_ledger，再用一兩句繁體中文回答，金額要寫幣別。',
     '- 看不懂、缺金額、或不是記帳相關的事 → 不要呼叫工具，用一句話說明需要什麼。',
     '',
@@ -123,7 +134,7 @@ export function normalizeDraft(raw, bundle, today) {
   const payment = raw.payment === 'card' ? 'card' : 'cash';
   const known = currency === base || bundle.currencies.some((c) => c.code === currency);
   if (!known) warnings.push(`這趟旅程沒有設定 ${currency} 的匯率，存檔前請填匯率`);
-  if (payment === 'card' && currency !== base) warnings.push(`刷卡通常照刷卡通知用 ${base} 記，這筆是 ${currency}`);
+  if (payment === 'card' && currency !== base) warnings.push(`這筆是刷卡：建議按「修改」換成刷卡通知上的 ${base} 金額，之後就不要再貼同一筆的簡訊`);
 
   const cats = bundle.categories.map((c) => c.name);
   let category = String(raw.category || '').trim();
@@ -152,13 +163,28 @@ export function normalizeDraft(raw, bundle, today) {
     if (id) targetMemberId = id; else warnings.push(`找不到「${raw.for_person}」，先算在我身上`);
   }
 
+  // 收據品項：中文＋金額；說明太長就截斷
+  const lines = (Array.isArray(raw.items) ? raw.items : []).slice(0, 12)
+    .map((x) => [x && (/看清|看不|照抄/.test(x.zh || '') ? x.original : x.zh || x.original), x && Number(x.price) > 0 ? Number(x.price).toLocaleString('en-US') : ''].filter(Boolean).join(' ')).filter(Boolean);
+  const note = [String(raw.note || '').trim(), lines.join('、')].filter(Boolean).join('｜').slice(0, 300);
+
   const date = /^\d{4}-\d{2}-\d{2}$/.test(String(raw.date || '')) ? raw.date : today;
   return {
     date, item, amount: String(amount), currency, category, payment,
-    note: String(raw.note || '').slice(0, 200),
+    note,
     payerMemberId: payerId, splitMethod, participants, targetMemberId,
     warnings
   };
+}
+
+// ---------- 收據自我檢查 ----------
+// 品項加總和合計差太多，多半是合計讀錯。稅外加、免稅、折扣會差一成左右，所以容許 15%。
+export function checkReceipt(raw) {
+  const sum = (Array.isArray(raw.items) ? raw.items : []).reduce((s, x) => s + (x && Number(x.price) > 0 ? Number(x.price) : 0), 0);
+  const total = Number(raw.amount);
+  if (!sum) return '沒有逐行讀出品項和金額，合計無法核對';
+  if (!(total > 0) || Math.abs(sum - total) / total > 0.15) return `品項加總 ${sum.toLocaleString('en-US')} 和合計 ${total.toLocaleString('en-US')} 差太多`;
+  return '';
 }
 
 // ---------- 唯讀查帳 ----------
@@ -227,10 +253,16 @@ export async function runAgent({ llm, bundle, text, imageDataUrl, today }) {
   const messages = [{ role: 'system', content: systemPrompt(ctx) }, { role: 'user', content: userContent }];
   const drafts = [];
   const steps = [];
+  let rechecked = false;
 
   for (let step = 0; step < MAX_STEPS; step++) {
-    const msg = firstMessage(await llm(messages, TOOLS));
+    const res = await llm(messages, TOOLS);
+    const msg = firstMessage(res);
     const calls = msg.tool_calls || [];
+    // 輸出上限用完、話還沒講完：直說，不要讓使用者以為是自己講不清楚
+    if (!calls.length && !drafts.length && res && res.choices && res.choices[0] && res.choices[0].finish_reason === 'length') {
+      return { kind: 'text', text: 'AI 這次沒有整理完，請再送一次；還是不行就手動記帳。', steps };
+    }
     if (!calls.length) {
       if (drafts.length) return { kind: 'drafts', drafts, text: cleanText(msg.content), steps };
       return { kind: steps.some((s) => s.tool === 'query_ledger') ? 'answer' : 'text', text: cleanText(msg.content) || '我沒看懂，可以再說一次金額和幣別嗎？', steps };
@@ -243,9 +275,19 @@ export async function runAgent({ llm, bundle, text, imageDataUrl, today }) {
       steps.push({ tool: name, args });
       let result;
       if (name === 'draft_expense') {
-        const d = normalizeDraft(args, bundle, today);
-        drafts.push(d);
-        result = { ok: true, saved: false, note: '草稿已交給使用者確認' };
+        const problem = imageDataUrl ? checkReceipt(args) : '';
+        if (problem && !rechecked) {
+          // 第一次對不上：把問題交回模型，請它重看照片
+          rechecked = true;
+          onlyDrafts = false;
+          steps[steps.length - 1].recheck = problem;
+          result = { ok: false, problem, todo: '請重新看照片，確認「合計」那一行的數字和每一行品項，再呼叫一次 draft_expense' };
+        } else {
+          const d = normalizeDraft(args, bundle, today);
+          if (problem) d.warnings.unshift(problem + '，請對照收據確認金額');
+          drafts.push(d);
+          result = { ok: true, saved: false, note: '草稿已交給使用者確認' };
+        }
       } else if (name === 'query_ledger') {
         onlyDrafts = false;
         result = runQuery(args, bundle);

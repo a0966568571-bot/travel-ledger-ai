@@ -12,8 +12,11 @@ const yesterday = new Date(Date.now() + 8 * 3600e3 - 86400e3).toISOString().slic
 
 let pass = 0, checks = 0, okChecks = 0;
 const lines = ['| # | 輸入 | 結果 | 秒 | 不符合的地方 |', '|---|---|---|---|---|'];
+// 同時送 5 題，縮短等待時間
+const replies = []; const gate = Array.from({ length: 5 }, () => Promise.resolve());
+cases.forEach((c, i) => { replies[i] = gate[i % 5] = gate[i % 5].then(() => post('/api/ai', { tripId, text: c.text })).catch((e) => ({ ok: false, error: String(e) })); });
 for (const [i, c] of cases.entries()) {
-  const r = await post('/api/ai', { tripId, text: c.text });
+  const r = await replies[i];
   const d = r.data || {};
   const first = (d.drafts || [])[0] || {};
   const bad = [];

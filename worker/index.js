@@ -42,7 +42,8 @@ async function handleAi(req, env) {
   if (!bundle || !bundle.trip) return json({ ok: false, error: '找不到旅程' }, 404);
 
   const model = env.AI_MODEL || DEFAULT_MODEL;
-  const llm = (messages, tools) => env.AI.run(model, { messages, tools, max_tokens: 1200 });
+  // 關掉「思考」：真實收據測試時，思考會把輸出上限用完，還沒呼叫工具就被截斷
+  const llm = (messages, tools) => env.AI.run(model, { messages, tools, max_tokens: 1600, temperature: 0, chat_template_kwargs: { enable_thinking: false } });
   const t0 = Date.now();
   try {
     const out = await runAgent({ llm, bundle, text, imageDataUrl: image || null, today: todayIn('Asia/Taipei') });

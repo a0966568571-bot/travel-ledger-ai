@@ -600,8 +600,8 @@ function renderAdd(v){
   var beforeTrip = S.b.trip.startDate && f.date && f.date < S.b.trip.startDate;
 
   var h = '<div class="card">';
-  h += '<div class="spread"><h2 style="margin:0">' + (f.id ? '✏️ 修改這筆' : '➕ 新增一筆') + '</h2>';
-  if (f.id) h += '<button class="ghost small" id="cancelEdit">取消修改</button>';
+  h += '<div class="spread"><h2 style="margin:0">' + (f.id ? '✏️ 修改這筆' : f.aiDraft ? '✏️ 修改 AI 草稿' : '➕ 新增一筆') + '</h2>';
+  if (f.id || f.aiDraft) h += '<button class="ghost small" id="cancelEdit">取消修改</button>';
   h += '</div>';
 
   h += '<div class="grid2"><div><label>日期</label><input type="date" id="f_date" value="'+esc(f.date)+'"></div>' +
@@ -786,7 +786,7 @@ function bindAdd(){
     }).catch(fail);
   };
 
-  if ($('#cancelEdit')) $('#cancelEdit').onclick = function(){ S.form = null; S.editId = null; go('list'); };
+  if ($('#cancelEdit')) $('#cancelEdit').onclick = function(){ var to = S.form && S.form.aiDraft ? 'ai' : 'list'; S.form = null; S.editId = null; go(to); };
   $('#save').onclick = saveExpense;
 }
 
@@ -861,6 +861,8 @@ function saveExpense(){
   busy(true);
   var wasEdit = !!f.id, pending = f.pendingReceipt, pname = f.pendingName;
   rpc('apiSaveExpense', p).then(function(r){
+    f.id = r.expenseId;                    // 照片上傳失敗再按一次時是更新，不會多一筆
+    if (f.aiDraft) aiDraftSaved(f);
     if (pending) return rpc('apiUploadReceipt', r.expenseId, pending, pname || 'receipt.jpg').then(function(){ return null; });
     return r.bundle || null;
   }).then(function(bundle){
@@ -871,7 +873,7 @@ function saveExpense(){
     var ready = bundle
       ? Promise.resolve().then(function(){ cacheSet('trip:' + S.tripId, bundle); S.b = bundle; })
       : refresh();                          // 有上傳收據才需要再抓一次
-    return ready.then(function(){ go(wasEdit ? 'list' : 'add'); });
+    return ready.then(function(){ go(f.aiDraft ? 'ai' : wasEdit ? 'list' : 'add'); });
   }).catch(fail);
 }
 </script>
