@@ -44,3 +44,10 @@ export async function login(req, env) {
       'set-cookie': `${COOKIE}=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=15552000${secure}` }
   });
 }
+
+// MCP 用的金鑰（Authorization: Bearer …）。沒設金鑰一律拒絕，本機也一樣
+export async function bearerOk(req, token) {
+  const m = (req.headers.get('authorization') || '').match(/^Bearer (\S+)$/i);
+  if (!token || !m) return false;
+  return safeEqual(await hmac('cmp', m[1]), await hmac('cmp', token));
+}

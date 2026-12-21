@@ -16,7 +16,7 @@
 | 我要做什麼東西？ | 手機用的記帳＋分帳網頁 App，可以加到主畫面 |
 | AI 做什麼？ | 看懂一句話、刷卡簡訊、收據照片 → 產生記帳草稿；也能回答「我日圓現金花了多少」 |
 | AI 用什麼工具？ | 兩個工具：`draft_expense`（產生草稿，不會存檔）、`query_ledger`（唯讀查帳） |
-| 怎麼確認它有用？ | 139 個自動測試＋15 句 AI 評測集（最近一次 15/15）＋真實收據實測 |
+| 怎麼確認它有用？ | 142 個自動測試＋15 句 AI 評測集（最近一次 15/15）＋真實收據實測 |
 | 最後 Demo 什麼？ | 現場說一句話、貼一則刷卡簡訊、拍一張收據，看它記帳；再問它花了多少；最後示範它擋下惡意指令 |
 
 ## 架構
@@ -34,6 +34,7 @@ Cloudflare Worker（worker/index.js）
                 Workers AI：Qwen 3.8 27B（工具呼叫＋讀圖）
                    ↓ tool calls
                 draft_expense ／ query_ledger
+   └─ /api/mcp → 唯讀 MCP server（worker/mcp.js）← Claude Code
    ↓
 Cloudflare D1（SQLite）：旅程、成員、支出、分攤、收據照片
 ```
@@ -54,14 +55,30 @@ Cloudflare D1（SQLite）：旅程、成員、支出、分攤、收據照片
 | Claude Code（開發 agent） | 整個專案從 Google Apps Script 搬到 Cloudflare 都是用 Claude Code 做的 |
 | Prompt／Context Engineering | `systemPrompt()` 帶入旅程背景、記帳規則、安全規則 |
 | Agent＋Tool calling | `runAgent()` 最多 4 步的工具呼叫迴圈 |
-| Testing | jsc 跑的 111 個舊測試＋node:test 28 個新測試＋AI 評測集 |
+| MCP | 自己做的唯讀 MCP server，讓 Claude Code 也能查這本帳（見下面） |
+| Testing | jsc 跑的 111 個舊測試＋node:test 31 個新測試＋AI 評測集 |
 | Security | 通行碼＋HttpOnly cookie、沒設通行碼線上一律擋、prompt injection 防護、CSV 公式注入防護、SQL 欄位白名單 |
 | CI | GitHub Actions 每次 push 自動跑全部測試 |
+
+## MCP server：讓 Claude 也能查帳
+
+`/api/mcp` 是 Streamable HTTP 的 MCP server，只有兩個唯讀工具：
+
+- `list_trips`：列出旅程
+- `query_ledger`：查某趟旅程的帳，跟 App 內的 AI 共用同一份工具定義和計算程式，所以數字會一致
+
+沒有任何寫入工具。它用獨立的 `MCP_TOKEN`，跟 App 的通行碼分開，沒帶或帶錯一律回 401。
+
+```bash
+./tools/connect-mcp.sh                     # 產生金鑰、存到 Cloudflare、接上 Claude Code（重跑就換新金鑰）
+```
+
+接好後開新對話問：「用 travel-ledger 查：大阪五天的日圓現金我花了多少？」
 
 ## 測試
 
 ```bash
-npm test                                   # 全部：舊的 111 個＋新的 28 個
+npm test                                   # 全部：舊的 111 個＋新的 31 個
 node eval/run-eval.mjs <tripId>            # AI 評測（會用掉免費額度，要先開 npx wrangler dev）
 ```
 
@@ -86,7 +103,7 @@ npx wrangler secret put APP_PASSCODE       # 設定通行碼（自己輸入，�
 
 - **免費額度**：Workers AI 每天 10,000 neurons，一張收據約 260，文字記帳少很多。用完會顯示「先手動記帳」，不會扣錢。有設定 `GEMINI_API_KEY` 的話會自動改用 Gemini 當備援。
 - **速度**：文字約 1～6 秒，收據照片約 12～40 秒，畫面上有等待動畫。
-- **沒用 Gemini**：查證時發現從 Cloudflare Workers 呼叫 Gemini 常被判成不支援的地區，免費額度也降到一天約 20 次，所以改用 Cloudflare 自己的模型。
+- **Gemini 只當備援**：主要用 Cloudflare 自己的模型，資料庫和 AI 放在同一個平台比較單純。Demo 當天我把免費額度測完了，才加上 Gemini 自動接手。
 - **通行碼是共用的**：適合一小群朋友，不是正式的多帳號系統。
 - **收據照片存在 D1**：壓縮到長邊 1400px，一張約幾百 KB。
 
@@ -94,10 +111,10 @@ npx wrangler secret put APP_PASSCODE       # 設定通行碼（自己輸入，�
 
 ```
 core/        分帳核心（從舊版 Apps Script 原封不動搬來）
-worker/      Cloudflare Worker：index.js 路由、runtime.js 取代試算表、d1.js、auth.js、ai.js
+worker/      Cloudflare Worker：index.js 路由、runtime.js 取代試算表、d1.js、auth.js、ai.js、llm.js 模型備援、mcp.js
 web/         前端原始檔（build 後組成 public/index.html）
 migrations/  D1 資料表
 tests/       jsc 舊測試、tests/node 新測試
 eval/        AI 評測集與結果
-tools/       build.mjs
+tools/       build.mjs、connect-mcp.sh
 ```

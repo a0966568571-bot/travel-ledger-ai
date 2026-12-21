@@ -2,11 +2,13 @@
 //   POST /api/login        通行碼登入
 //   POST /api/rpc          原本 google.script.run 的端點：{ fn, args }
 //   POST /api/ai           AI 記帳助理：{ tripId, text, image, claimedMemberId }
+//   POST /api/mcp          唯讀 MCP server（Bearer MCP_TOKEN）
 //   GET  /receipt/:id      收據圖片
 //   其他                    public/ 靜態檔（前端）
 import { API, __run, buildTripBundle_ } from './core.gen.js';
 import { loadTables, flush } from './d1.js';
 import { isAuthed, login } from './auth.js';
+import { handleMcp } from './mcp.js';
 import { makeLlm } from './llm.js';
 import { runAgent, MAX_TEXT, MAX_IMAGE_B64 } from './ai.js';
 
@@ -70,6 +72,7 @@ export default {
     const p = url.pathname;
     try {
       if (p === '/api/login' && req.method === 'POST') return await login(req, env);
+      if (p === '/api/mcp') return await handleMcp(req, env);
       if (p.startsWith('/api/') || p.startsWith('/receipt/')) {
         if (!(await isAuthed(req, env))) return json({ ok: false, error: '請先輸入通行碼', needLogin: true }, 401);
         if (p === '/api/rpc' && req.method === 'POST') return await handleRpc(req, env);
