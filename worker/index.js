@@ -50,6 +50,7 @@ async function handleAi(req, env) {
   } catch (e) {
     const msg = String(e && e.message || e);
     console.error('AI error', msg);
+    if (/HTTP 50\d|timeout|timed out/i.test(msg)) return json({ ok: false, error: '備援 AI 現在太多人用，請等十幾秒再送一次。你輸入的內容還留著。' }, 503);
     if (/4006|neuron|quota|limit/i.test(msg)) return json({ ok: false, error: '今天的 AI 免費額度用完了，請先到「記帳」頁手動記。你輸入的內容還留著，之後可以再送一次。' }, 429);
     return json({ ok: false, error: 'AI 暫時無法回應，請再試一次或手動記帳' }, 502);
   }

@@ -6,6 +6,9 @@ import { DEFAULT_MODEL } from './ai.js';
 
 const GEMINI_URL = 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions';
 
+// 熱門模型常常回 503 忙線，所以多排幾個，一個不行就換下一個
+const GEMINI_MODELS = ['gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-3.6-flash', 'gemini-3.1-flash-lite'];
+
 async function postJson(url, headers, body, ms) {
   const res = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body), signal: AbortSignal.timeout(ms) });
   if (!res.ok) throw new Error(`HTTP ${res.status} ${(await res.text()).slice(0, 200)}`);
@@ -20,10 +23,10 @@ export function providers(env) {
     })
   }];
   if (env.GEMINI_API_KEY) {
-    list.push({
-      name: 'Gemini',
+    for (const model of GEMINI_MODELS) list.push({
+      name: model,
       run: (messages, tools) => postJson(GEMINI_URL, { authorization: 'Bearer ' + env.GEMINI_API_KEY },
-        { model: env.GEMINI_MODEL || 'gemini-flash-latest', messages, tools, max_tokens: 4000, temperature: 0 }, 45000)
+        { model, messages, tools, max_tokens: 4000, reasoning_effort: 'low' }, 25000)
     });
   }
   return list;

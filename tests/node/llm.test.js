@@ -14,7 +14,19 @@ test('Cloudflare 額度用完 → 自動換 Gemini，之後不再回頭', async 
   assert.equal(cf, 1);
   assert.equal(sent.length, 2);
   assert.match(sent[0][0], /generativelanguage\.googleapis\.com/);
-  assert.equal(llm.provider(), 'Gemini');
+  assert.equal(llm.provider(), 'gemini-3.8-flash');
+});
+
+test('Gemini 第一個模型 503 忙線（真實案例）→ 換下一個模型', async (t) => {
+  const used = [];
+  t.mock.method(globalThis, 'fetch', async (url, o) => {
+    used.push(JSON.parse(o.body).model);
+    return used.length === 1 ? new Response('high demand', { status: 503 }) : Response.json(ok);
+  });
+  const llm = makeLlm({ AI: quota, GEMINI_API_KEY: 'test-key' });
+  assert.deepEqual(await llm([], []), ok);
+  assert.deepEqual(used, ['gemini-3.8-flash', 'gemini-3.5-flash-lite']);
+  assert.equal(llm.provider(), 'gemini-3.5-flash-lite');
 });
 
 test('Cloudflare 正常時不會呼叫 Gemini', async (t) => {

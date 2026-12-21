@@ -16,7 +16,7 @@
 | 我要做什麼東西？ | 手機用的記帳＋分帳網頁 App，可以加到主畫面 |
 | AI 做什麼？ | 看懂一句話、刷卡簡訊、收據照片 → 產生記帳草稿；也能回答「我日圓現金花了多少」 |
 | AI 用什麼工具？ | 兩個工具：`draft_expense`（產生草稿，不會存檔）、`query_ledger`（唯讀查帳） |
-| 怎麼確認它有用？ | 138 個自動測試＋15 句 AI 評測集（最近一次 15/15）＋真實收據實測 |
+| 怎麼確認它有用？ | 139 個自動測試＋15 句 AI 評測集（最近一次 15/15）＋真實收據實測 |
 | 最後 Demo 什麼？ | 現場說一句話、貼一則刷卡簡訊、拍一張收據，看它記帳；再問它花了多少；最後示範它擋下惡意指令 |
 
 ## 架構
@@ -54,14 +54,14 @@ Cloudflare D1（SQLite）：旅程、成員、支出、分攤、收據照片
 | Claude Code（開發 agent） | 整個專案從 Google Apps Script 搬到 Cloudflare 都是用 Claude Code 做的 |
 | Prompt／Context Engineering | `systemPrompt()` 帶入旅程背景、記帳規則、安全規則 |
 | Agent＋Tool calling | `runAgent()` 最多 4 步的工具呼叫迴圈 |
-| Testing | jsc 跑的 111 個舊測試＋node:test 27 個新測試＋AI 評測集 |
+| Testing | jsc 跑的 111 個舊測試＋node:test 28 個新測試＋AI 評測集 |
 | Security | 通行碼＋HttpOnly cookie、沒設通行碼線上一律擋、prompt injection 防護、CSV 公式注入防護、SQL 欄位白名單 |
 | CI | GitHub Actions 每次 push 自動跑全部測試 |
 
 ## 測試
 
 ```bash
-npm test                                   # 全部：舊的 111 個＋新的 27 個
+npm test                                   # 全部：舊的 111 個＋新的 28 個
 node eval/run-eval.mjs <tripId>            # AI 評測（會用掉免費額度，要先開 npx wrangler dev）
 ```
 
