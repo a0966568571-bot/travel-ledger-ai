@@ -204,8 +204,14 @@ nav button.aiTab{color:var(--accent-ink);font-weight:700}
 .pay.card{background:#dfe9f5}.pay.cash{background:#e4f2eb}
 .warn{background:#fff4d6;border-radius:6px;padding:4px 8px;margin-top:5px;color:#7a5a00}
 .tiny{font-size:11px;margin-top:6px}
-.aiImg{display:flex;align-items:center;gap:10px;margin-top:8px}
-.aiImg img{width:72px;height:72px;object-fit:cover;border-radius:6px;border:1px solid var(--line);transform:rotate(-2deg)}
+.aiImg{display:flex;align-items:center;gap:16px;margin-top:10px;padding:12px 14px;
+  background:var(--accent-soft);border-radius:10px}
+.aiImg .photo{position:relative;flex:0 0 auto;padding:5px 5px 14px;background:#fff;
+  box-shadow:0 2px 6px rgba(90,70,30,.18);transform:rotate(-3deg)}
+.aiImg .photo button{position:absolute;top:-12px;right:-12px;width:30px;height:30px;padding:0;border:2px solid #fff;
+  border-radius:50%;background:var(--ink);color:#fff;font-size:13px;line-height:1}
+.aiImg .photo button::after{content:'';position:absolute;inset:-9px}
+.aiImg img{display:block;width:76px;height:88px;object-fit:cover}
 .aiThinking{text-align:center;color:var(--muted)}
 .aiThinking .plane{display:inline-block;animation:fly 1.4s ease-in-out infinite}
 @keyframes fly{0%,100%{transform:translateX(-6px) rotate(-6deg)}50%{transform:translateX(6px) rotate(6deg)}}

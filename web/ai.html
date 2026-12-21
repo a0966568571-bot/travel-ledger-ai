@@ -49,8 +49,9 @@ function renderAi(v){
   h += '<h2 style="margin-top:0">✨ AI 記帳助理</h2>';
   h += '<p class="small muted" style="margin-top:-6px">用講的、貼刷卡簡訊、或拍收據，AI 幫你整理成帳；你按「存這筆」才會記進去。</p>';
   h += '<div class="chips">' + AI_EXAMPLES.map(function(t, i){ return '<button class="chip aiEx" data-i="'+i+'">' + esc(t.length > 18 ? t.slice(0, 18) + '…' : t) + '</button>'; }).join('') + '</div>';
-  h += '<textarea id="ai_text" rows="3" maxlength="600" placeholder="例：一蘭拉麵 1980 日圓 現金 我跟小美平分"></textarea>';
-  if (S.ai.img) h += '<div class="aiImg"><img src="' + S.ai.img + '" alt="收據"><button class="ghost small" id="aiImgX">✕ 移除照片</button></div>';
+  h += '<textarea id="ai_text" rows="3" maxlength="600" placeholder="例：一蘭拉麵 1980 日圓 現金 我跟小美平分">' + esc(S.ai.text || '') + '</textarea>';
+  if (S.ai.img) h += '<div class="aiImg"><div class="photo"><img src="' + S.ai.img + '" alt="要送出的收據照片"><button id="aiImgX" aria-label="移除照片" title="移除照片">✕</button></div>' +
+    '<div><b>收據已附上</b><div class="small muted">直接送出就好，也可以在上面補一句，例如「跟小美平分」</div></div></div>';
   h += '<div class="row" style="gap:8px;margin-top:8px">' +
        '<label class="btn ghost" style="margin:0">📷 收據<input type="file" accept="image/*" id="ai_file" hidden></label>' +
        '<button class="primary" id="aiGo" style="flex:1"' + (S.ai.busy ? ' disabled' : '') + '>' + (S.ai.busy ? 'AI 正在看…' : '送出 ✈️') + '</button></div>';
@@ -66,13 +67,14 @@ function renderAi(v){
       if (e.res.text) h += '<div class="bubble ai">' + esc(e.res.text) + '</div>';
       (e.res.drafts || []).forEach(function(d, di){ h += aiDraftCard(d, li, di); });
       var tools = (e.res.steps || []).map(function(s){ return esc(s.tool) + (s.recheck ? '（自我檢查沒過，重讀）' : ''); }).join(' → ') || '沒有呼叫工具';
-      h += '<div class="tiny muted">🛠 ' + tools + '・' + (e.res.ms / 1000).toFixed(1) + ' 秒</div>';
+      h += '<div class="tiny muted">🛠 ' + tools + (e.res.provider && e.res.provider !== 'Cloudflare' ? '・備援：' + esc(e.res.provider) : '') + '・' + (e.res.ms / 1000).toFixed(1) + ' 秒</div>';
     }
     h += '</div>';
   }
   v.innerHTML = h;
 
-  $$('.aiEx').forEach(function(b){ b.onclick = function(){ $('#ai_text').value = AI_EXAMPLES[+b.getAttribute('data-i')]; $('#ai_text').focus(); }; });
+  $$('.aiEx').forEach(function(b){ b.onclick = function(){ $('#ai_text').value = S.ai.text = AI_EXAMPLES[+b.getAttribute('data-i')]; $('#ai_text').focus(); }; });
+  $('#ai_text').oninput = function(){ S.ai.text = this.value; };   // 選照片會重畫，打到一半的字要留著
   $('#ai_file').onchange = function(){
     compressImage(this.files[0], 1400, 0.8).then(function(u){ S.ai.img = u; renderAi(v); }).catch(fail);
   };
@@ -86,11 +88,14 @@ function aiSend(){
   var text = $('#ai_text').value.trim();
   if (!text && !S.ai.img) return toast('先輸入內容或拍一張收據', true);
   var entry = { text: text, img: S.ai.img }, ai = S.ai;
-  S.ai.log.push(entry); S.ai.img = null; S.ai.busy = true;
+  S.ai.log.push(entry); S.ai.img = null; S.ai.text = ''; S.ai.busy = true;
   renderAi($('#view'));
   postJson('/api/ai', { tripId: S.tripId, text: text, image: entry.img, claimedMemberId: claimed() })
     .then(function(r){ entry.res = r; })
-    .catch(function(e){ entry.error = e.message; })
+    .catch(function(e){
+      entry.error = e.message;
+      if (!ai.img && !ai.text) { ai.img = entry.img; ai.text = entry.text; }   // 失敗就把內容放回去，不用重拍
+    })
     .then(function(){ ai.busy = false; if (S.tab === 'ai') renderAi($('#view')); });
 }
 

@@ -7,7 +7,8 @@
 import { API, __run, buildTripBundle_ } from './core.gen.js';
 import { loadTables, flush } from './d1.js';
 import { isAuthed, login } from './auth.js';
-import { runAgent, DEFAULT_MODEL, MAX_TEXT, MAX_IMAGE_B64 } from './ai.js';
+import { makeLlm } from './llm.js';
+import { runAgent, MAX_TEXT, MAX_IMAGE_B64 } from './ai.js';
 
 const json = (obj, status = 200) => new Response(JSON.stringify(obj), {
   status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }
@@ -41,17 +42,15 @@ async function handleAi(req, env) {
   const { result: bundle } = __run(tables, buildTripBundle_, [String(body.tripId || ''), body.claimedMemberId || null]);
   if (!bundle || !bundle.trip) return json({ ok: false, error: '找不到旅程' }, 404);
 
-  const model = env.AI_MODEL || DEFAULT_MODEL;
-  // 關掉「思考」：真實收據測試時，思考會把輸出上限用完，還沒呼叫工具就被截斷
-  const llm = (messages, tools) => env.AI.run(model, { messages, tools, max_tokens: 1600, temperature: 0, chat_template_kwargs: { enable_thinking: false } });
+  const llm = makeLlm(env);
   const t0 = Date.now();
   try {
     const out = await runAgent({ llm, bundle, text, imageDataUrl: image || null, today: todayIn('Asia/Taipei') });
-    return json({ ok: true, data: { ...out, ms: Date.now() - t0, model } });
+    return json({ ok: true, data: { ...out, ms: Date.now() - t0, provider: llm.provider() } });
   } catch (e) {
     const msg = String(e && e.message || e);
     console.error('AI error', msg);
-    if (/4006|neuron|quota|limit/i.test(msg)) return json({ ok: false, error: '今天的 AI 免費額度用完了，先用下面的表單手動記帳吧' }, 429);
+    if (/4006|neuron|quota|limit/i.test(msg)) return json({ ok: false, error: '今天的 AI 免費額度用完了，請先到「記帳」頁手動記。你輸入的內容還留著，之後可以再送一次。' }, 429);
     return json({ ok: false, error: 'AI 暫時無法回應，請再試一次或手動記帳' }, 502);
   }
 }
