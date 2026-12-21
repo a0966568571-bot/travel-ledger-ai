@@ -53,7 +53,6 @@ Cloudflare D1（SQLite）：旅程、成員、支出、分攤、收據照片
 | Claude Code（開發 agent） | 整個專案從 Google Apps Script 搬到 Cloudflare 都是用 Claude Code 做的 |
 | Prompt／Context Engineering | `systemPrompt()` 帶入旅程背景、記帳規則、安全規則 |
 | Agent＋Tool calling | `runAgent()` 最多 4 步的工具呼叫迴圈 |
-| Skill／MCP | 開發時裝了 Cloudflare 官方的 Claude Code 外掛（skills＋MCP），用來查 Workers／D1 的做法 |
 | Testing | jsc 跑的 111 個舊測試＋node:test 21 個新測試＋AI 評測集 |
 | Security | 通行碼＋HttpOnly cookie、沒設通行碼線上一律擋、prompt injection 防護、CSV 公式注入防護、SQL 欄位白名單 |
 | CI | GitHub Actions 每次 push 自動跑全部測試 |
