@@ -6,8 +6,8 @@ import { DEFAULT_MODEL } from './ai.js';
 
 const GEMINI_URL = 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions';
 
-// 熱門模型常常回 503 忙線，所以多排幾個，一個不行就換下一個
-const GEMINI_MODELS = ['gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-3.6-flash', 'gemini-3.1-flash-lite'];
+// 熱門模型常常回 503 忙線，所以多排幾個，一個不行就換下一個（lite 排第一：實測兩次都是它成功，3.8-flash 一次逾時、一次 503）
+const GEMINI_MODELS = ['gemini-3.5-flash-lite', 'gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.1-flash-lite'];
 
 async function postJson(url, headers, body, ms) {
   const res = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body), signal: AbortSignal.timeout(ms) });
